@@ -47,9 +47,9 @@ draw_spectrum :: proc(plot: rl.Rectangle) {
 		left, right := snap(plot.x + f32(i) * step) + 1, snap(plot.x + f32(i + 1) * step) - 1
 		if height < 1 { continue }
 		bar := rl.Rectangle{left, plot.y + plot.height - height, right - left, height}
-		top, bottom := fade(theme.tone, 0.24), fade(theme.tone, 0.05)
+		top, bottom := fade(theme.accent, 0.24), fade(theme.accent, 0.05)
 		rl.DrawRectangleGradientEx(bar, top, bottom, bottom, top)
 		bar.height = min(height, 2)
-		rl.DrawRectangleRec(bar, fade(theme.tone, 0.45))
+		rl.DrawRectangleRec(bar, fade(theme.accent, 0.45))
 	}
 }

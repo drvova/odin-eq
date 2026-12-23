@@ -247,7 +247,7 @@ draw :: proc() {
 	DOCK   :: 116
 	STATUS :: 32
 	rl.BeginDrawing()
-	rl.ClearBackground(theme.bg)
+	rl.ClearBackground(theme.bar)
 	ui_begin()
 	ui.blocked = app.dialog != .None
 	app.pointed, app.pointed_now = app.pointed_now, -1
@@ -256,7 +256,8 @@ draw :: proc() {
 	base := h - DOCK - STATUS
 	if app.tone_open { base -= TONE_HEIGHT }
 
-	plot := rl.Rectangle{46, TOP + HEADER, main_width - 72, base - TOP - HEADER - 41}
+	display({GAP, TOP, main_width - GAP - (GAP if app.list_hidden else GAP / 2), base - TOP - GAP / 2})
+	plot := rl.Rectangle{54, TOP + HEADER, main_width - 80, base - TOP - HEADER - 41}
 	before := app.eq
 	ui.frozen, ui.refused = app.locked, false
 	graph(plot)

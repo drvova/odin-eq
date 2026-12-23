@@ -18,14 +18,12 @@ CHANNEL_NAMES := [dsp.Channel]string{.Both = "L+R", .Left = "L", .Right = "R", .
 // ---- Top bar ----
 
 top_bar :: proc(r: rl.Rectangle) {
-	rl.DrawRectangleRec(r, theme.bar)
-	rl.DrawRectangleRec({r.x, r.y + r.height - 1, r.width, 1}, theme.line)
 	mid := r.y + r.height / 2
 	y, h := mid - 17, f32(34)
 
 	draw_logo({r.x + 20, mid - 11, 36, 22})
 	text({r.x + 64, y, 50, h}, "Odin", theme.text, .Logo)
-	text({r.x + 65 + text_width("Odin", .Logo), y, 40, h}, "EQ", theme.accent, .Logo)
+	text({r.x + 65 + text_width("Odin", .Logo), y, 40, h}, "EQ", theme.accent_fill, .Logo)
 	x := r.x + 165
 
 	// The device and preset menus share whatever the fixed controls leave.
@@ -164,9 +162,9 @@ draw_response_thumbnail :: proc(r: rl.Rectangle) {
 		t := f64(i) / (len(points) - 1)
 		db := dsp.program_response_db(&app.program, 0, dsp.FREQ_MIN * math.pow(dsp.FREQ_MAX / dsp.FREQ_MIN, t), display_rate())
 		p = {r.x + f32(t) * r.width, r.y + r.height * f32(0.5 - clamp(db / 24, -0.5, 0.5))}
-		if i > 0 { fill_between(points[i - 1], p, r.y + r.height / 2, theme.accent, 0.3, 0.05) }
+		if i > 0 { fill_between(points[i - 1], p, r.y + r.height / 2, theme.result, 0.3, 0.05) }
 	}
-	rl.DrawSplineLinear(raw_data(points[:]), len(points), 1.4, theme.accent)
+	rl.DrawSplineLinear(raw_data(points[:]), len(points), 1.4, theme.result)
 }
 
 unload_target :: proc() {
@@ -282,8 +280,8 @@ legend :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 		name := filepath.stem(app.measurement_path)
 		w := min(text_width(name), 176)
 		toggled(.Measurement, {x - 4, r.y, w + 35, r.height}, name)
-		icon({x + 10, mid}, .Eye if visible else .Eye_Off, theme.accent if visible else theme.faint)
-		text_fitted({x + 25, r.y, w + 1, r.height}, name, theme.accent if visible else theme.faint)
+		icon({x + 10, mid}, .Eye if visible else .Eye_Off, theme.result if visible else theme.faint)
+		text_fitted({x + 25, r.y, w + 1, r.height}, name, theme.result if visible else theme.faint)
 		x += w + 32
 		if icon_button({"measurement-clear", 0}, {x, mid - 11, 22, 22}, .Close, "Remove measurement", size = 14) { unload_measurement() }
 		x += 31
@@ -349,7 +347,7 @@ draw_readout :: proc(r: rl.Rectangle, plot: rl.Rectangle) -> (left: f32) {
 	}
 	before, after := level_at(1 if app.channel == .Right else 0, freq)
 	x := right - 62
-	text({x, r.y, 62, r.height}, format_number(after, .Decibels), theme.accent, .Body, .Right)
+	text({x, r.y, 62, r.height}, format_number(after, .Decibels), theme.result, .Body, .Right)
 	x -= 18
 	if app.measurement != nil && shown(.Measurement) {
 		icon({x + 6, r.y + r.height / 2}, .Arrow_Right, theme.muted, 14)
@@ -367,11 +365,13 @@ draw_readout :: proc(r: rl.Rectangle, plot: rl.Rectangle) -> (left: f32) {
 // ---- Band list ----
 
 band_list :: proc(r: rl.Rectangle) {
-	rl.DrawRectangleRec(r, theme.side)
-	rl.DrawRectangleRec({r.x, r.y, 1, r.height}, theme.line)
+	module({r.x + GAP / 2, r.y, r.width - 1.5 * GAP, r.height - GAP / 2}, theme.side)
+	r := r
+	r.x += 3
+	r.height -= GAP
 	text({r.x + 18, r.y + 12, 60, 30}, "Bands", theme.text, .Title)
 	text({r.x + 26 + text_width("Bands", .Title), r.y + 13, 40, 30}, fmt.tprint(app.eq.count), theme.muted)
-	add := rl.Rectangle{r.x + r.width - 88, r.y + 12, 72, 30}
+	add := rl.Rectangle{r.x + r.width - 90, r.y + 12, 72, 30}
 	raised(add, lit(theme.field, hovered(add)), 7, ui.active == Id{"add", 0})
 	icon({add.x + 15, add.y + 15}, .Plus, theme.accent, 14)
 	text({add.x + 30, add.y, 40, 30}, "Add")
@@ -395,7 +395,7 @@ band_list :: proc(r: rl.Rectangle) {
 	rl.DrawRing(hinge, 3, 4.5, 180, 360, 16, tint)
 	rounded({lock.x + 8, lock.y + 13, 12, 8}, tint, 1.5)
 
-	list := rl.Rectangle{r.x + 1, r.y + 77, r.width - 1, r.height - 77}
+	list := rl.Rectangle{r.x + 1, r.y + 77, r.width - 12, r.height - 77}
 	if app.eq.count == 0 {
 		top := list.y + max((list.height - 130) / 2 - 20, 0)
 		centre := rl.Vector2{list.x + list.width / 2, top + 24}
@@ -444,11 +444,8 @@ band_row :: proc(r: rl.Rectangle, i: int) -> (remove: bool) {
 		outline(r, fade(color, 0.28), 6)
 		rounded({r.x + 1, r.y + 6, 2.5, r.height - 12}, color, 1)
 	} else {
-		if hot || i == app.pointed { rounded(r, fade(theme.muted, 0.07), 6) }
-		next := i + 1
-		if next < app.eq.count && next != app.selected && !app.multi[next] {
-			rl.DrawRectangleRec({r.x + 8, r.y + r.height - 1, r.width - 14, 1}, fade(theme.line, 0.8))
-		}
+		if i % 2 == 0 { rounded(r, fade(theme.bg, 0.45), 6) }
+		if hot || i == app.pointed { rounded(r, fade(theme.muted, 0.09), 6) }
 	}
 	if hot && rl.IsMouseButtonPressed(.LEFT) {
 		if rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT) { app.multi[i] = !app.multi[i] } else { select_band(i) }
@@ -506,8 +503,6 @@ draw_filter_shape :: proc(r: rl.Rectangle, type: dsp.Filter_Type, height: f32, q
 DESIGN_WIDTH :: 1400 // the window width at which the dock has no slack
 
 bottom_dock :: proc(r: rl.Rectangle) {
-	rl.DrawRectangleRec(r, theme.dock)
-	rl.DrawRectangleRec({r.x, r.y, r.width, 1}, theme.border)
 	// Slack goes to the gaps and the level sliders; a shortage comes out of the
 	// reference menu first, then the sliders.
 	slack := r.width - DESIGN_WIDTH
@@ -516,26 +511,19 @@ bottom_dock :: proc(r: rl.Rectangle) {
 	slider := 137 + slack - 8 * gap + shrink
 
 	top, row1, row2 := r.y + 12, r.y + 53, r.y + 83
-	x := r.x + gap
-	divider :: proc(x, y, gap: f32) { rule(x, y + 19, y + 100) }
+	// Where one module ends and the next begins.
+	ends := [6]f32{0 = r.x + GAP / 2, 5 = r.x + r.width - GAP / 2}
+	ends[1] = r.x + 2 * gap + 193
+	ends[2] = ends[1] + 2 * gap + 330
+	ends[3] = ends[2] + 2 * gap + 299 - shrink
+	ends[4] = r.x + r.width - gap - 189
+	for end, i in ends[1:] { module({ends[i] + GAP / 2, r.y + GAP / 2, end - ends[i] - GAP, r.height - GAP}, theme.dock) }
 
-	chain(x, top, row1, row2)
-	x += 193 + gap
-	divider(x, r.y, gap)
-	x += gap
-	shape(x, r.y)
-	x += 330 + gap
-	divider(x, r.y, gap)
-	x += gap
-	compare(x, r.y, 158 - shrink)
-	x += 299 - shrink + gap
-	divider(x, r.y, gap)
-	x += gap
-	levels(x, r.y, slider)
-
-	right := r.x + r.width - gap
-	divider(right - 189, r.y, gap)
-	monitor_buttons(right - 189, r.y)
+	chain(r.x + gap + 4, top, row1, row2)
+	shape(ends[1] + gap, r.y)
+	compare(ends[2] + gap, r.y, 158 - shrink)
+	levels(ends[3] + gap, r.y, slider)
+	monitor_buttons(ends[4], r.y)
 }
 
 @(private="file")
@@ -650,7 +638,7 @@ shape :: proc(x, y: f32) {
 @(private="file")
 compare :: proc(x, y, menu_width: f32) {
 	c := &app.compare
-	heading(x + 16, y, 80, "COMPARE", theme.accent)
+	heading(x + 16, y, 80, "COMPARE")
 	if c.enabled && icon_button({"compare-close", 0}, {x + 84, y + 15, 20, 20}, .Close, "Stop comparing (B)", size = 13) { toggle_comparison() }
 
 	r := rl.Rectangle{x + 18, y + 39, 87, 54}
@@ -660,7 +648,10 @@ compare :: proc(x, y, menu_width: f32) {
 		c.listen_b = !c.listen_b if c.enabled else true
 		c.enabled = true
 	}
-	raised(r, theme.accent_fill, 8, ui.active == Id{"compare", 0})
+	// A plain key until a comparison lights it.
+	ink := theme.accent_ink if c.enabled else theme.text
+	if c.enabled { glow(r, 8, theme.accent_fill) }
+	raised(r, theme.accent_fill if c.enabled else theme.field, 8, ui.active == Id{"compare", 0})
 	tint_fill({"compare", 0}, r, 8)
 	for side in ([2]f32{-1, 1}) {
 		points: [25]rl.Vector2
@@ -670,13 +661,13 @@ compare :: proc(x, y, menu_width: f32) {
 		}
 		// The curve being heard stands out while comparing.
 		heard := !c.enabled || (side > 0) == c.listen_b
-		rl.DrawSplineLinear(raw_data(points[:]), len(points), 1.6, fade(theme.accent_ink, 1 if heard else 0.35))
+		rl.DrawSplineLinear(raw_data(points[:]), len(points), 1.6, fade(ink, 1 if heard else 0.35))
 	}
 	parts := [3]string{"A", "/", "B"}
 	left := r.x + (r.width - text_width("A/B", .Logo)) / 2
 	for part, i in parts {
 		heard := !c.enabled || i == 1 || (i == 2) == c.listen_b
-		text({left, r.y + 24, 20, 28}, part, fade(theme.accent_ink, 1 if heard else 0.35), .Logo)
+		text({left, r.y + 24, 20, 28}, part, fade(ink, 1 if heard else 0.35), .Logo)
 		left += text_width(part, .Logo)
 	}
 
@@ -752,7 +743,7 @@ monitor_buttons :: proc(x, y: f32) {
 		return pressed
 	}
 	if big({"mute", 0}, {x + 68, y + 21, 105, 34}, "Mute", app.monitor.mute, theme.danger, "Mute (M)") { app.monitor.mute = !app.monitor.mute }
-	if big({"bypass", 0}, {x + 68, y + 63, 105, 34}, "Bypass", app.bypass, theme.accent, "Bypass the EQ (Space)") { toggle_bypass() }
+	if big({"bypass", 0}, {x + 68, y + 63, 105, 34}, "Bypass", app.bypass, theme.warn, "Bypass the EQ (Space)") { toggle_bypass() }
 }
 
 @(private="file")
@@ -777,11 +768,12 @@ filter_labels :: proc() -> []string {
 
 // ---- Tone generator ----
 
-TONE_HEIGHT :: 82
+TONE_HEIGHT :: 82 + GAP
 
 tone_row :: proc(r: rl.Rectangle) {
-	rl.DrawRectangleRec(r, theme.side)
-	rl.DrawRectangleRec({r.x, r.y, r.width, 1}, theme.border)
+	r := r
+	r = inset(r, GAP, GAP / 2)
+	module(r, theme.dock)
 	t := &app.tone
 	top, row := r.y + 8, r.y + 42
 	H :: 30
@@ -888,8 +880,6 @@ tone_slider :: proc(r: rl.Rectangle) {
 // ---- Status bar ----
 
 status_bar :: proc(r: rl.Rectangle) {
-	rl.DrawRectangleRec(r, theme.status)
-	rl.DrawRectangleRec({r.x, r.y, r.width, 1}, theme.line)
 	mid := r.y + r.height / 2
 	e := app.engine
 

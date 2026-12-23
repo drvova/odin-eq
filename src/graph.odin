@@ -249,7 +249,7 @@ band_card :: proc(r: rl.Rectangle, i: int) {
 	b := &app.eq.bands[i]
 	color := band_color(b^)
 	shadow(r, 14)
-	rounded(r, theme.card, 14)
+	raised(r, theme.card, 14)
 	outline(r, theme.border, 14)
 	rl.DrawRectangleRec({r.x + r.width / 2 - 21, r.y, 42, 2}, color)
 
@@ -312,7 +312,7 @@ band_card :: proc(r: rl.Rectangle, i: int) {
 group_card :: proc(r: rl.Rectangle) {
 	g := &app.graph
 	shadow(r, 14)
-	rounded(r, theme.card, 14)
+	raised(r, theme.card, 14)
 	outline(r, theme.border, 14)
 	rl.DrawRectangleRec({r.x + r.width / 2 - 21, r.y, 42, 2}, theme.accent)
 	text({r.x + 20, r.y + 11, 110, 28}, fmt.tprintf("%d bands", group_size()), theme.text, .Title)

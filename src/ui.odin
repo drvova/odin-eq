@@ -15,7 +15,8 @@ import "audio"
 // ---- Theme ----
 
 Theme :: struct {
-	bg, bar, side, dock, status: rl.Color, // surfaces, by region
+	bg, bar, side, dock: rl.Color, // the display, the window around the modules, and the modules
+	spot:       rl.Color, // the light on the top of the display
 	well:       rl.Color, // recessed control background
 	field:      rl.Color, // raised value background
 	card:       rl.Color, // floating surface
@@ -35,41 +36,42 @@ Theme :: struct {
 	lift, drop: f32,
 	edge:       [2]rl.Color,
 	shadow:     f32,
-	cap:        rl.Color, // knobs and handles, which have to stand out more than buttons
+	cap:        rl.Color, // handles, which have to stand out more than buttons
+	knob:       rl.Color,
 }
 
 @(private="file", rodata)
 DARK := Theme{
-	bg = {10, 13, 17, 255}, bar = {21, 26, 33, 255}, side = {15, 20, 26, 255}, dock = {19, 24, 31, 255}, status = {9, 12, 17, 255},
-	well = {9, 12, 17, 255}, field = {29, 36, 45, 255}, card = {22, 27, 35, 255},
-	line = {36, 43, 52, 255}, border = {45, 53, 64, 255},
-	grid = {24, 27, 33, 255}, grid_major = {37, 41, 48, 255}, zero = {100, 102, 106, 255},
-	text = {228, 231, 236, 255}, muted = {173, 180, 191, 255}, faint = {120, 129, 141, 255},
-	accent = {233, 192, 103, 255}, accent_fill = {235, 197, 111, 255}, accent_ink = {38, 32, 20, 255},
-	result = {255, 219, 131, 255}, original = {185, 169, 226, 255}, tone = {118, 190, 200, 255},
-	good = {76, 175, 110, 255}, warn = {212, 175, 55, 255}, danger = {239, 104, 100, 255},
+	bg = {14, 15, 16, 255}, bar = {17, 18, 19, 255}, side = {33, 34, 36, 255}, dock = {45, 46, 49, 255}, spot = {58, 61, 67, 255},
+	well = {13, 14, 15, 255}, field = {64, 66, 70, 255}, card = {42, 44, 47, 255},
+	line = {50, 52, 56, 255}, border = {74, 77, 82, 255},
+	grid = {33, 35, 37, 255}, grid_major = {48, 50, 54, 255}, zero = {108, 110, 114, 255},
+	text = {236, 238, 240, 255}, muted = {184, 187, 192, 255}, faint = {134, 138, 144, 255},
+	accent = {110, 231, 192, 255}, accent_fill = {255, 226, 130, 255}, accent_ink = {38, 32, 20, 255},
+	result = {255, 219, 131, 255}, original = {185, 169, 226, 255}, tone = {128, 184, 255, 255},
+	good = {98, 214, 174, 255}, warn = {240, 204, 92, 255}, danger = {255, 118, 110, 255},
 	bands = {
 		{121, 209, 164, 255}, {240, 172, 117, 255}, {188, 160, 250, 255}, {98, 207, 200, 255},
 		{239, 152, 115, 255}, {163, 183, 252, 255}, {228, 127, 158, 255},
 	},
-	lift = 0.1, drop = 0.14, edge = {{255, 255, 255, 46}, {0, 0, 0, 90}}, shadow = 0.35, cap = {58, 68, 82, 255},
+	lift = 0.1, drop = 0.14, edge = {{255, 255, 255, 46}, {0, 0, 0, 90}}, shadow = 0.45, cap = {84, 87, 92, 255}, knob = {26, 27, 29, 255},
 }
 
 @(private="file", rodata)
 LIGHT := Theme{
-	bg = {244, 245, 245, 255}, bar = {237, 240, 242, 255}, side = {237, 239, 241, 255}, dock = {233, 236, 239, 255}, status = {247, 249, 250, 255},
+	bg = {246, 247, 247, 255}, bar = {218, 221, 224, 255}, side = {238, 240, 241, 255}, dock = {238, 240, 241, 255}, spot = {255, 255, 255, 255},
 	well = {247, 249, 250, 255}, field = {255, 255, 255, 255}, card = {239, 242, 244, 255},
 	line = {205, 211, 216, 255}, border = {197, 203, 210, 255},
 	grid = {223, 226, 228, 255}, grid_major = {206, 211, 215, 255}, zero = {152, 155, 161, 255},
 	text = {33, 41, 50, 255}, muted = {83, 96, 110, 255}, faint = {114, 125, 135, 255},
-	accent = {121, 85, 17, 255}, accent_fill = {135, 97, 23, 255}, accent_ink = {255, 255, 255, 255},
-	result = {134, 85, 10, 255}, original = {106, 80, 159, 255}, tone = {40, 109, 118, 255},
-	good = {46, 140, 80, 255}, warn = {150, 115, 26, 255}, danger = {186, 48, 48, 255},
+	accent = {16, 104, 82, 255}, accent_fill = {135, 97, 23, 255}, accent_ink = {255, 255, 255, 255},
+	result = {134, 85, 10, 255}, original = {106, 80, 159, 255}, tone = {32, 94, 160, 255},
+	good = {30, 134, 100, 255}, warn = {150, 115, 26, 255}, danger = {186, 48, 48, 255},
 	bands = {
 		{29, 108, 76, 255}, {142, 77, 31, 255}, {111, 76, 169, 255}, {20, 105, 107, 255},
 		{155, 68, 32, 255}, {70, 90, 162, 255}, {162, 55, 93, 255},
 	},
-	lift = 0.12, drop = 0.07, edge = {{120, 132, 146, 80}, {90, 102, 116, 150}}, shadow = 0.1, cap = {255, 255, 255, 255},
+	lift = 0.12, drop = 0.07, edge = {{120, 132, 146, 80}, {90, 102, 116, 150}}, shadow = 0.1, cap = {255, 255, 255, 255}, knob = {255, 255, 255, 255},
 }
 
 theme: Theme
@@ -413,14 +415,49 @@ perimeter :: proc(r: rl.Rectangle, radius: f32) -> (points: [44]rl.Vector2) {
 	return
 }
 
+@(private="file")
+vertex :: proc(p: rl.Vector2, r: rl.Rectangle, colors: [2]rl.Color) {
+	c := rl.ColorLerp(colors[0], colors[1], clamp((p.y - r.y) / r.height, 0, 1))
+	rlgl.Color4ub(c.r, c.g, c.b, c.a)
+	rlgl.Vertex2f(p.x, p.y)
+}
+
+// A rounded fill that turns from the first colour at the top into the second at the bottom.
+@(private="file")
+gradient :: proc(area: rl.Rectangle, outer: []rl.Vector2, face: [2]rl.Color) {
+	centre := rl.Vector2{area.x + area.width / 2, area.y + area.height / 2}
+	rlgl.SetTexture(rlgl.GetTextureIdDefault())
+	rlgl.Begin(rlgl.TRIANGLES) // each counter-clockwise, or it would be culled
+	for a, i in outer { vertex(centre, area, face); vertex(outer[(i + 1) % len(outer)], area, face); vertex(a, area, face) }
+	rlgl.End()
+	rlgl.SetTexture(0)
+}
+
+// The gap between the modules of the window.
+GAP :: 8
+MODULE_RADIUS :: 10
+
+// A panel of the window, which holds the controls that belong together.
+module :: proc(r: rl.Rectangle, fill: rl.Color) { raised(r, fill, MODULE_RADIUS) }
+
+// The dark screen behind the graph, lit from above.
+display :: proc(r: rl.Rectangle) {
+	area := on_pixels(r)
+	rounded(area, theme.bg, MODULE_RADIUS)
+	lit_part := rl.Rectangle{area.x, area.y, area.width, min(area.height, 150)}
+	outer := perimeter(lit_part, MODULE_RADIUS)
+	gradient(lit_part, outer[:], {theme.spot, theme.bg})
+	outline(area, theme.border, MODULE_RADIUS)
+}
+
+// The light that a lit key throws on its panel.
+glow :: proc(r: rl.Rectangle, radius: f32, color: rl.Color) {
+	for i in 1 ..= 4 { rounded(inset(r, -f32(i) * 2, -f32(i) * 2), fade(color, 0.05), radius + f32(i) * 2) }
+}
+
 // A control that stands out from its panel, or is pushed into it while `down`. One that
 // fills a frame casts no shadow, which would fall outside the frame.
 raised :: proc(r: rl.Rectangle, fill: rl.Color, radius: f32, down := false, framed := false) {
-	vertex :: proc(p: rl.Vector2, r: rl.Rectangle, colors: [2]rl.Color) {
-		c := rl.ColorLerp(colors[0], colors[1], clamp((p.y - r.y) / r.height, 0, 1))
-		rlgl.Color4ub(c.r, c.g, c.b, c.a)
-		rlgl.Vertex2f(p.x, p.y)
-	}
 	area := on_pixels(r)
 	face, edge := [2]rl.Color{rl.ColorLerp(fill, rl.WHITE, theme.lift), rl.ColorLerp(fill, rl.BLACK, theme.drop)}, theme.edge
 	if down {
@@ -431,10 +468,9 @@ raised :: proc(r: rl.Rectangle, fill: rl.Color, radius: f32, down := false, fram
 	}
 	t := 1 / ui.font_scale * math.round(ui.font_scale)
 	outer, inner := perimeter(area, radius), perimeter(inset(area, t, t), radius - t)
-	centre := rl.Vector2{area.x + area.width / 2, area.y + area.height / 2}
+	gradient(area, outer[:], face)
 	rlgl.SetTexture(rlgl.GetTextureIdDefault())
-	rlgl.Begin(rlgl.TRIANGLES) // each counter-clockwise, or it would be culled
-	for a, i in outer { vertex(centre, area, face); vertex(outer[(i + 1) % len(outer)], area, face); vertex(a, area, face) }
+	rlgl.Begin(rlgl.TRIANGLES)
 	for a, i in outer { // after the whole face, whose slanted pieces would cover some of it
 		next := (i + 1) % len(outer)
 		vertex(a, area, edge); vertex(inner[i], area, edge); vertex(outer[next], area, edge)
@@ -448,7 +484,7 @@ raised :: proc(r: rl.Rectangle, fill: rl.Color, radius: f32, down := false, fram
 sunken :: proc(r: rl.Rectangle, radius: f32, hot := false) { raised(r, lit(theme.well, hot), radius, down = true) }
 
 // The fill of a control that is on, faint enough for a label in `tint` to stay readable.
-tinted :: proc(tint: rl.Color) -> rl.Color { return rl.ColorLerp(theme.well, tint, 0.1 if app.light else 0.18) }
+tinted :: proc(tint: rl.Color) -> rl.Color { return rl.ColorLerp(theme.well, tint, 0.1 if app.light else 0.26) }
 
 // A small light, which glows while on.
 lamp :: proc(centre: rl.Vector2, color: rl.Color, on: bool) {
@@ -612,7 +648,7 @@ toggle :: proc(id: Id, r: rl.Rectangle, value: ^bool, label: string) -> bool {
 	W, H :: 30, 16
 	track := rl.Rectangle{r.x + r.width - W, r.y + (r.height - H) / 2, W, H}
 	if hot { rounded(inset(track, -3, -3), fade(theme.accent if value^ else theme.muted, 0.25), H / 2 + 3) }
-	if value^ { raised(track, theme.accent_fill, H / 2, down = true) } else { sunken(track, H / 2) }
+	if value^ { raised(track, theme.accent, H / 2, down = true) } else { sunken(track, H / 2) }
 	raised_disc({track.x + (W - H / 2 if value^ else H / 2), track.y + H / 2}, 6, theme.accent_ink if value^ else theme.text)
 	text({r.x, r.y, r.width - W - 8, r.height}, label, theme.text)
 	return changed
@@ -629,7 +665,8 @@ checkbox :: proc(id: Id, r: rl.Rectangle, value: ^bool, label, tip: string) -> b
 	box := rl.Rectangle{r.x, r.y + (r.height - 13) / 2, 13, 13}
 	if hot { rounded(inset(box, -3, -3), fade(theme.accent if value^ else theme.muted, 0.25), 6) }
 	if value^ {
-		raised(box, theme.accent_fill, 3)
+		glow(box, 3, theme.accent)
+		raised(box, theme.accent, 3)
 		icon({box.x + 6.5, box.y + 6.5}, .Check, theme.accent_ink, 11)
 	} else {
 		sunken(box, 3)
@@ -871,17 +908,18 @@ knob :: proc(id: Id, centre: rl.Vector2, radius: f32, value: ^f64, lo, hi, origi
 	}
 	angle := f32(START + SPAN * t)
 	from  := f32(START + SPAN * position(origin, lo, hi, scale))
-	arc(centre, radius, START, START + SPAN, theme.border)
+	rl.DrawCircleV(centre, radius + 0.5, theme.well)
+	arc(centre, radius, START, START + SPAN, theme.line)
 	TICKS :: 10 // in the middle and at the ends longer
 	for i in 0 ..= TICKS {
 		degrees := START + SPAN * f32(i) / TICKS
 		long := i % (TICKS / 2) == 0
 		rl.DrawLineEx(at(centre, degrees, radius + 2.5), at(centre, degrees, radius + (5.5 if long else 4.5)), 1, theme.muted if long else theme.faint)
 	}
-	if hot { rl.DrawRing(centre, radius - 5, radius + 2, min(from, angle), max(from, angle), i32(abs(angle - from) / 5) + 1, fade(tint, 0.25)) }
+	rl.DrawRing(centre, radius - 5, radius + 2, min(from, angle), max(from, angle), i32(abs(angle - from) / 5) + 1, fade(tint, 0.3 if hot else 0.15))
 	arc(centre, radius, from, angle, tint)
 	cap := radius - 6
-	raised_disc(centre, cap, lit(theme.cap, hot), ui.active == id)
+	raised_disc(centre, cap, lit(theme.knob, hot), ui.active == id)
 	rl.DrawLineEx(at(centre, angle, cap * 0.4), at(centre, angle, cap - 2), 2, theme.text)
 	return
 }
@@ -1051,7 +1089,7 @@ draw_dialog :: proc(w, h: f32) {
 dialog_frame :: proc(title: string, w, h, cw, ch: f32) -> rl.Rectangle {
 	r := rl.Rectangle{(w - cw) / 2, (h - ch) / 2, cw, ch}
 	shadow(r, 14)
-	rounded(r, theme.card, 14)
+	raised(r, theme.card, 14)
 	outline(r, theme.border, 14)
 	text({r.x + 20, r.y + 14, r.width - 40, 30}, title, theme.text, .Title)
 	return r
