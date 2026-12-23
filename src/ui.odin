@@ -2,6 +2,8 @@ package main
 
 import "core:fmt"
 import "core:math"
+import "core:os"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 import rl "vendor:raylib"
@@ -116,6 +118,8 @@ UI :: struct {
 	fonts:         [Font_Size]rl.Font,
 	icons:         rl.Font,
 	font_scale:    f32,
+	borrowed:      [dynamic]rune, // characters shown so far that the app's own fonts lack
+	fonts_stale:   bool, // `borrowed` grew; it takes effect with the next frame
 	width, height: f32, // of the window, in logical pixels
 
 	blocked:       bool, // input swallowed while a dialog is shown
@@ -154,7 +158,7 @@ ui_begin :: proc() {
 	// drawing to the display itself. Only the fonts have to be rasterized at the
 	// physical size.
 	scale := max(rl.GetWindowScaleDPI().x, 1)
-	if scale != ui.font_scale { load_fonts(scale) }
+	if scale != ui.font_scale || ui.fonts_stale { load_fonts(scale) }
 	ui.width, ui.height = f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
 	ui.cursor = .DEFAULT
 	ui.edit_seen = false
@@ -181,37 +185,111 @@ load_fonts :: proc(scale: f32) {
 	for r in rune(160) ..< rune(384) { append(&codepoints, r) }
 	for r in "−→…–—’" { append(&codepoints, r) }
 
-	load :: proc(data: []u8, px: f32, codepoints: []rune) -> rl.Font {
-		font := rl.LoadFontFromMemory(".ttf", raw_data(data), i32(len(data)), i32(math.round(px)), raw_data(codepoints), i32(len(codepoints)))
-		rl.SetTextureFilter(font.texture, .BILINEAR)
-		return font
-	}
 	if ui.font_scale != 0 {
 		for font in ui.fonts { rl.UnloadFont(font) }
 		rl.UnloadFont(ui.icons)
 	}
+	lenders := open_lenders()
+	defer for lender in lenders { delete(lender.data) }
 	for size in Font_Size {
 		data := FONT_MEDIUM if size == .Unit || size == .Small else FONT_SEMIBOLD
-		font := load(data, FONT_PX[size] * scale, codepoints[:])
-		// raylib cuts the widths of the characters down to whole pixels, which at small
-		// sizes all but removes the spaces. Rounding them, spacing included, keeps every
-		// character on a whole pixel without that loss.
-		outline: tt.fontinfo
-		assert(bool(tt.InitFont(&outline, raw_data(data), 0)))
-		px := tt.ScaleForPixelHeight(&outline, f32(font.baseSize))
-		for &glyph in font.glyphs[:font.glyphCount] {
-			advance, bearing: i32
-			tt.GetCodepointHMetrics(&outline, glyph.value, &advance, &bearing)
-			tracking := TRACKING[size] * scale if glyph.value != ' ' else 0
-			glyph.advanceX = max(i32(math.round(f32(advance) * px + tracking)), 1)
-		}
-		ui.fonts[size] = font
+		ui.fonts[size] = load_font(data, FONT_PX[size] * scale, TRACKING[size] * scale, codepoints[:], lenders)
 	}
 	icons: [dynamic]rune
 	defer delete(icons)
 	for i in Icon { append(&icons, rune(i)) }
-	ui.icons = load(FONT_ICONS, ICON_PX * scale, icons[:])
-	ui.font_scale = scale
+	ui.icons = load_font(FONT_ICONS, ICON_PX * scale, 0, icons[:], {})
+	ui.font_scale, ui.fonts_stale = scale, false
+}
+
+// A Windows font and the characters taken from it.
+@(private="file")
+Lender :: struct {
+	data:       []u8, // the file; the caller deletes it
+	outline:    tt.fontinfo,
+	codepoints: []rune,
+}
+
+// Finds a Windows font for each of `ui.borrowed`. Those that no font has stay "?".
+@(private="file")
+open_lenders :: proc() -> []Lender {
+	FILES :: [?]string{"seguisb.ttf", "msyh.ttc", "YuGothM.ttc", "malgun.ttf", "LeelawUI.ttf", "Nirmala.ttc", "seguisym.ttf", "seguiemj.ttf"}
+	lenders := make([dynamic]Lender, context.temp_allocator)
+	wanted := slice.clone_to_dynamic(ui.borrowed[:], context.temp_allocator)
+	for file in FILES {
+		if len(wanted) == 0 { break }
+		path := fmt.tprintf("%s\\Fonts\\%s", os.get_env("WINDIR", context.temp_allocator), file)
+		data, err := os.read_entire_file(path, context.allocator)
+		if err != nil { continue }
+		lender := Lender{data = data}
+		found := make([dynamic]rune, context.temp_allocator)
+		if tt.InitFont(&lender.outline, raw_data(data), tt.GetFontOffsetForIndex(raw_data(data), 0)) {
+			#reverse for r, i in wanted {
+				if tt.FindGlyphIndex(&lender.outline, r) != 0 { append(&found, r); unordered_remove(&wanted, i) }
+			}
+		}
+		if len(found) == 0 { delete(data); continue }
+		lender.codepoints = found[:]
+		append(&lenders, lender)
+	}
+	return lenders[:]
+}
+
+// Like rl.LoadFontFromMemory, but with the characters of `lenders` added and with
+// widths rounded to whole pixels, `tracking` included. raylib cuts them down instead,
+// which at small sizes all but removes the spaces.
+@(private="file")
+load_font :: proc(data: []u8, size, tracking: f32, codepoints: []rune, lenders: []Lender) -> rl.Font {
+	PADDING :: 4 // around each character in the texture, as in raylib
+	font := rl.Font{baseSize = i32(math.round(size)), glyphPadding = PADDING}
+	own_count: i32
+	own := rl.LoadFontData(raw_data(data), i32(len(data)), font.baseSize, raw_data(codepoints), i32(len(codepoints)), .DEFAULT, &own_count)
+	count := int(own_count)
+	for lender in lenders { count += len(lender.codepoints) }
+	glyphs := make([]rl.GlyphInfo, count, rl.MemAllocator()) // UnloadFont frees them
+	copy(glyphs, own[:own_count])
+	rl.MemFree(own)
+
+	outline: tt.fontinfo
+	assert(bool(tt.InitFont(&outline, raw_data(data), 0)))
+	px := tt.ScaleForPixelHeight(&outline, f32(font.baseSize))
+	width_of :: proc(outline: ^tt.fontinfo, r: rune, px, tracking: f32) -> i32 {
+		advance, bearing: i32
+		tt.GetCodepointHMetrics(outline, r, &advance, &bearing)
+		return max(i32(math.round(f32(advance) * px + (tracking if r != ' ' else 0))), 1)
+	}
+	for &glyph in glyphs[:own_count] { glyph.advanceX = width_of(&outline, glyph.value, px, tracking) }
+
+	ascent, descent, gap: i32
+	tt.GetFontVMetrics(&outline, &ascent, &descent, &gap)
+	baseline := i32(f32(ascent) * px)
+	em := px / tt.ScaleForMappingEmToPixels(&outline, 1) // the size of the letters themselves, in pixels
+	next := int(own_count)
+	for &lender in lenders {
+		lent_px := tt.ScaleForMappingEmToPixels(&lender.outline, em)
+		for r in lender.codepoints {
+			x0, y0, x1, y1: i32
+			tt.GetCodepointBitmapBox(&lender.outline, r, lent_px, lent_px, &x0, &y0, &x1, &y1)
+			w, h := max(x1 - x0, 1), max(y1 - y0, 1)
+			pixels := make([]u8, w * h, rl.MemAllocator())
+			tt.MakeCodepointBitmap(&lender.outline, raw_data(pixels), w, h, w, lent_px, lent_px, r)
+			glyphs[next] = {
+				value    = r,
+				offsetX  = x0,
+				offsetY  = y0 + baseline,
+				advanceX = width_of(&lender.outline, r, lent_px, tracking),
+				image    = {data = raw_data(pixels), width = w, height = h, mipmaps = 1, format = .UNCOMPRESSED_GRAYSCALE},
+			}
+			next += 1
+		}
+	}
+
+	font.glyphs, font.glyphCount = raw_data(glyphs), i32(count)
+	atlas := rl.GenImageFontAtlas(font.glyphs, &font.recs, font.glyphCount, font.baseSize, PADDING, 0)
+	font.texture = rl.LoadTextureFromImage(atlas)
+	rl.UnloadImage(atlas)
+	rl.SetTextureFilter(font.texture, .BILINEAR)
+	return font
 }
 
 // ---- Drawing helpers ----
@@ -220,15 +298,27 @@ load_fonts :: proc(scale: f32) {
 @(private="file")
 font_px :: proc(size: Font_Size) -> f32 { return f32(ui.fonts[size].baseSize) / ui.font_scale }
 
+// `s` for raylib. Notes characters that have to be borrowed from a Windows font.
+@(private="file")
+drawable :: proc(s: string, size: Font_Size) -> cstring {
+	font := ui.fonts[size]
+	for r in s {
+		if r < 127 || font.glyphs[rl.GetGlyphIndex(font, r)].value == r || slice.contains(ui.borrowed[:], r) { continue }
+		append(&ui.borrowed, r)
+		ui.fonts_stale = true
+	}
+	return strings.clone_to_cstring(s, context.temp_allocator)
+}
+
 text_width :: proc(s: string, size := Font_Size.Body) -> f32 {
-	return rl.MeasureTextEx(ui.fonts[size], strings.clone_to_cstring(s, context.temp_allocator), font_px(size), 0).x
+	return rl.MeasureTextEx(ui.fonts[size], drawable(s, size), font_px(size), 0).x
 }
 
 snap :: proc(v: f32) -> f32 { return math.round(v * ui.font_scale) / ui.font_scale }
 
 // Draws text centred vertically in `r`.
 text :: proc(r: rl.Rectangle, s: string, color := rl.Color{}, size := Font_Size.Body, align := Align.Left) {
-	c := strings.clone_to_cstring(s, context.temp_allocator)
+	c := drawable(s, size)
 	tint := color if (color != {}) else theme.text
 	extent := rl.MeasureTextEx(ui.fonts[size], c, font_px(size), 0)
 	x := r.x
