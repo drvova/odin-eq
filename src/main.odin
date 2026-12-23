@@ -126,6 +126,7 @@ App :: struct {
 	list_scroll:     f32,
 	meter_in:        f32,
 	meter_out:       f32,
+	peak_in, peak_out: Peak_Hold,
 	clip_until:      f64,
 	message:         string, // owned; "" shows the engine status
 	message_until:   f64,

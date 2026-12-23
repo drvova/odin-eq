@@ -857,6 +857,12 @@ knob :: proc(id: Id, centre: rl.Vector2, radius: f32, value: ^f64, lo, hi, origi
 	angle := f32(START + SPAN * t)
 	from  := f32(START + SPAN * position(origin, lo, hi, scale))
 	arc(centre, radius, START, START + SPAN, theme.border)
+	TICKS :: 10 // in the middle and at the ends longer
+	for i in 0 ..= TICKS {
+		degrees := START + SPAN * f32(i) / TICKS
+		long := i % (TICKS / 2) == 0
+		rl.DrawLineEx(at(centre, degrees, radius + 2.5), at(centre, degrees, radius + (5.5 if long else 4.5)), 1, theme.muted if long else theme.faint)
+	}
 	if hot { rl.DrawRing(centre, radius - 5, radius + 2, min(from, angle), max(from, angle), i32(abs(angle - from) / 5) + 1, fade(tint, 0.25)) }
 	arc(centre, radius, from, angle, tint)
 	cap := radius - 6

@@ -893,12 +893,12 @@ status_bar :: proc(r: rl.Rectangle) {
 
 	METERS :: 300
 	right := r.x + r.width - 20
-	draw_led_meter({right - METERS + 24, mid - 7, 210, 3}, app.meter_in, false)
-	draw_led_meter({right - METERS + 24, mid - 2, 210, 8}, app.meter_out, app.clip_until > rl.GetTime())
+	draw_led_meter({right - METERS + 24, mid - 7, 210, 3}, app.meter_in, app.peak_in.level, false)
+	draw_led_meter({right - METERS + 24, mid - 2, 210, 8}, app.meter_out, app.peak_out.level, app.clip_until > rl.GetTime())
 	peak := 20 * math.log10(f64(max(app.meter_out, 1e-6)))
 	level := "CLIP" if app.clip_until > rl.GetTime() else (format_number(peak, .Decibels) if peak > -60 else "– dB")
 	text({right - 62, r.y, 62, r.height}, level, theme.danger if app.clip_until > rl.GetTime() else theme.text, .Small, .Right)
-	if hovered({right - METERS, r.y, METERS, r.height}) { tooltip("Peak level: input above, output below") }
+	if hovered({right - METERS, r.y, METERS, r.height}) { tooltip("Peak level: input above, output below. The mark stays at the latest peak for a moment.") }
 
 	needs_routing := e.running && !source_is_default()
 	message, color := engine_status()
@@ -960,17 +960,29 @@ engine_status :: proc() -> (string, rl.Color) {
 }
 
 @(private="file")
-draw_led_meter :: proc(r: rl.Rectangle, peak: f32, clipped: bool) {
+draw_led_meter :: proc(r: rl.Rectangle, peak, held: f32, clipped: bool) {
 	FLOOR :: -60.0
 	db := 20 * math.log10(max(peak, 1e-6))
 	PITCH :: 3
 	count := int(r.width / PITCH)
+	// The last bar that this level lights, or -1.
+	mark := min(int(math.floor((20 * math.log10(max(held, 1e-6)) / -FLOOR + 1) * f32(count) + 0.5)), count) - 1
 	for i in 0 ..< count {
 		at := FLOOR * (1 - (f32(i) + 0.5) / f32(count))
 		color := theme.danger if at > -4 else (theme.warn if at > -12 else theme.good)
-		lit := db >= at || (clipped && at > -4)
+		lit := db >= at || (clipped && at > -4) || i == mark
 		rl.DrawRectangleRec({r.x + f32(i) * PITCH, r.y, 2, r.height}, color if lit else fade(color, 0.2))
 	}
+}
+
+// The highest recent level: it stays for a moment and then falls like the meter itself.
+Peak_Hold :: struct { level: f32, until: f64 }
+
+@(private="file")
+hold_peak :: proc(p: ^Peak_Hold, level, decay: f32) {
+	HOLD :: 1.5 // seconds
+	now := rl.GetTime()
+	if level >= p.level { p^ = {level, now + HOLD} } else if now >= p.until { p.level = max(level, p.level * decay) }
 }
 
 update_meters :: proc() {
@@ -979,6 +991,8 @@ update_meters :: proc() {
 	decay := math.pow(10, -24 * rl.GetFrameTime() / 20) // 24 dB per second
 	app.meter_in  = max(m.input, app.meter_in * decay)
 	app.meter_out = max(m.output, app.meter_out * decay)
+	hold_peak(&app.peak_in, app.meter_in, decay)
+	hold_peak(&app.peak_out, app.meter_out, decay)
 	if m.clipped { app.clip_until = rl.GetTime() + 1.5 }
 }
 
