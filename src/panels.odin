@@ -67,11 +67,9 @@ top_bar :: proc(r: rl.Rectangle) {
 	draw_response_thumbnail({x, mid - 9, 46, 18})
 	x += 50
 	@(static, rodata) preset_actions := []string{"Open preset…", "Save preset as…", "Save as WAV…", "Start over", "Preset folder…"}
-	LISTED :: 14 // what fits below the actions at the smallest window height
 	preset_items := make([dynamic]string, context.temp_allocator)
 	append(&preset_items, ..preset_actions)
-	append(&preset_items, ..app.library[:min(len(app.library), LISTED)])
-	if len(app.library) > LISTED { append(&preset_items, fmt.tprintf("%d more…", len(app.library) - LISTED)) }
+	append(&preset_items, ..app.library[:])
 	choice, opened := dropdown({"preset", 0}, {x, y, field, h}, app.preset_name if app.preset_name != "" else "No preset", preset_items[:])
 	if opened { library_refresh() }
 	switch choice {
@@ -81,9 +79,7 @@ top_bar :: proc(r: rl.Rectangle) {
 	case 2: save_precise_wav()
 	case 3: reset_eq()
 	case 4: choose_preset_folder()
-	case:
-		index := choice - len(preset_actions)
-		if index < min(len(app.library), LISTED) { library_load(index) } else { open_preset() }
+	case:    library_load(choice - len(preset_actions))
 	}
 	x += field
 	if icon_button({"save", 0}, {x, mid - 14, 28, 28}, .Save, "Save preset (Ctrl+S)", theme.accent) { save_preset() }

@@ -129,6 +129,7 @@ UI :: struct {
 
 	menu:          Menu,
 	menu_open:     bool,
+	menu_scroll:   f32,
 	menu_seen:     bool,
 	menu_result:   int,
 	menu_result_of: Id,
@@ -618,6 +619,7 @@ menu :: proc(id: Id, r: rl.Rectangle, items: []string, right_align := false) -> 
 	hot = hovered(r) || (ui.menu_open && ui.menu.owner == id)
 	if clicked(id, r) {
 		ui.menu_open = true
+		ui.menu_scroll = 0
 		opened = true
 		ui.menu.owner = id
 	}
@@ -654,14 +656,21 @@ menu_draw :: proc() {
 	for item in ui.menu.items { width = max(width, min(text_width(item) + 32, WIDEST)) }
 	x := a.x + (a.width - width if ui.menu.right_aligned else 0)
 	r := rl.Rectangle{clamp(x, 4, ui.width - width - 4), a.y + a.height + 4, width, f32(len(ui.menu.items)) * ROW + 8}
-	if r.y + r.height > ui.height { r.y = a.y - 4 - r.height }
+	below, above := ui.height - r.y - 4, a.y - 8
+	overflow := max(r.height - max(below, above), 0)
+	r.height -= overflow
+	if r.height > below { r.y = a.y - 4 - r.height }
+	ui.menu_scroll = clamp(ui.menu_scroll - rl.GetMouseWheelMove() * ROW * 2, 0, overflow)
 	shadow(r, 9)
 	rounded(r, theme.card, 9)
 	outline(r, theme.border, 9)
 	mouse := rl.GetMousePosition()
+	list := inset(r, 0, 4)
+	rl.BeginScissorMode(i32(list.x), i32(list.y), i32(list.width), i32(list.height))
 	for item, i in ui.menu.items {
-		row := rl.Rectangle{r.x + 4, r.y + 4 + f32(i) * ROW, r.width - 8, ROW}
-		if rl.CheckCollisionPointRec(mouse, row) {
+		row := rl.Rectangle{r.x + 4, list.y + f32(i) * ROW - ui.menu_scroll, r.width - 8, ROW}
+		if row.y + ROW < list.y || row.y > list.y + list.height { continue }
+		if rl.CheckCollisionPointRec(mouse, row) && rl.CheckCollisionPointRec(mouse, list) {
 			rounded(row, fade(theme.accent, 0.16))
 			ui.cursor = .POINTING_HAND
 			if rl.IsMouseButtonPressed(.LEFT) {
@@ -671,6 +680,11 @@ menu_draw :: proc() {
 		}
 		text_fitted(inset(row, 12, 0), item)
 	}
+	if overflow > 0 {
+		length := list.height * list.height / (list.height + overflow)
+		rounded({r.x + r.width - 6, list.y + (list.height - length) * ui.menu_scroll / overflow, 3, length}, fade(theme.muted, 0.5), 1.5)
+	}
+	rl.EndScissorMode()
 	if rl.IsMouseButtonPressed(.LEFT) || rl.IsKeyPressed(.ESCAPE) { ui.menu_open = false }
 }
 

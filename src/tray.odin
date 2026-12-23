@@ -13,6 +13,7 @@ import "audio"
 
 @(private="file") TRAY_MESSAGE :: win.WM_APP + 1
 @(private="file") OUTPUT_BASE  :: 100 // menu commands from here on choose an output
+@(private="file") PRESET_BASE  :: 1000 // and from here on a preset
 
 @(private="file")
 Tray_Command :: enum { None, Show, Power, Bypass, Quit }
@@ -21,7 +22,7 @@ Tray_Command :: enum { None, Show, Power, Bypass, Quit }
 Tray :: struct {
 	icon:            win.NOTIFYICONDATAW,
 	taskbar_created: u32, // broadcast when Explorer restarts and has lost all icons
-	command:         int, // a Tray_Command, or OUTPUT_BASE + device index
+	command:         int, // a Tray_Command, OUTPUT_BASE + device index or PRESET_BASE + library index
 }
 
 @(private="file") tray: Tray
@@ -54,6 +55,11 @@ tray_destroy :: proc() {
 tray_update :: proc() -> (quit: bool) {
 	command := tray.command
 	tray.command = 0
+	if command >= PRESET_BASE {
+		index := command - PRESET_BASE
+		if index < len(app.library) { library_load(index) }
+		return false
+	}
 	if command >= OUTPUT_BASE {
 		index := command - OUTPUT_BASE
 		if index < len(app.engine.devices) { choose_device(&app.output, app.engine.devices[index].name) }
@@ -98,17 +104,21 @@ tray_window_proc :: proc "system" (window: win.HWND, message: win.UINT, w: win.W
 @(private="file")
 tray_menu :: proc(window: win.HWND) {
 	refresh_devices()
+	library_refresh()
 	item :: proc(menu: win.HMENU, command: int, label: string, checked := false) {
 		literal, _ := strings.replace_all(label, "&", "&&", context.temp_allocator) // a single one marks a shortcut key
 		win.AppendMenuW(menu, win.MF_STRING | (win.MF_CHECKED if checked else 0), win.UINT_PTR(command), win.utf8_to_wstring(literal))
 	}
 	outputs := win.CreatePopupMenu()
 	for d, i in app.engine.devices { item(outputs, OUTPUT_BASE + i, d.name, d.name == app.output) }
+	presets := win.CreatePopupMenu()
+	for name, i in app.library { item(presets, PRESET_BASE + i, name, name == app.preset_name) }
 	menu := win.CreatePopupMenu()
-	defer win.DestroyMenu(menu) // and its submenu
+	defer win.DestroyMenu(menu) // and its submenus
 	item(menu, int(Tray_Command.Show), "Show EQ")
 	win.AppendMenuW(menu, win.MF_SEPARATOR, 0, nil)
 	win.AppendMenuW(menu, win.MF_POPUP, win.UINT_PTR(uintptr(outputs)), "Play to")
+	win.AppendMenuW(menu, win.MF_POPUP | (win.MF_GRAYED if len(app.library) == 0 else 0), win.UINT_PTR(uintptr(presets)), "Preset")
 	item(menu, int(Tray_Command.Bypass), "Bypass", app.bypass)
 	item(menu, int(Tray_Command.Power), "Stop" if audio_wanted() else "Start")
 	win.AppendMenuW(menu, win.MF_SEPARATOR, 0, nil)

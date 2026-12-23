@@ -98,8 +98,8 @@ of every change, in `%APPDATA%\OdinEQ`. Curves are read again from their own fil
 of the captured device. The status bar names it when Windows can tell which one it is.
 Click the status for ways to free the device. EQ carries on by itself afterwards.
 
-**Tray icon**: click it to show the window, right-click it to choose the output, bypass,
-start or stop.
+**Tray icon**: click it to show the window, right-click it to choose the output or a preset,
+bypass, start or stop.
 
 ## Files
 

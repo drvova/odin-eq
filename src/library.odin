@@ -2,9 +2,17 @@ package main
 
 import "core:os"
 import "core:path/filepath"
+import "core:slice"
 import "core:strings"
 import win "core:sys/windows"
 import rl "vendor:raylib"
+
+foreign import shlwapi "system:Shlwapi.lib"
+
+@(private="file", default_calling_convention="system")
+foreign shlwapi {
+	StrCmpLogicalW :: proc(a, b: win.LPCWSTR) -> i32 ---
+}
 
 // Presets are ordinary files in one folder. Pointing it at a folder that OneDrive, Dropbox
 // or the like keeps in sync shares them between computers.
@@ -26,6 +34,8 @@ library_refresh :: proc() {
 		if entry.type == .Directory || !strings.equal_fold(filepath.ext(entry.name), ".txt") { continue }
 		append(&app.library, strings.clone(filepath.stem(entry.name)))
 	}
+	// The order Explorer uses, with 2 before 10.
+	slice.sort_by(app.library[:], proc(a, b: string) -> bool { return StrCmpLogicalW(win.utf8_to_wstring(a), win.utf8_to_wstring(b)) < 0 })
 }
 
 library_load :: proc(index: int) {
