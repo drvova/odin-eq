@@ -2,8 +2,8 @@
 1 ICON "assets/icon.ico"
 
 // The one place for the version number.
-#define VERSION_NUMBERS 1,1,0,0
-#define VERSION_TEXT    "1.1.0"
+#define VERSION_NUMBERS 1,2,0,0
+#define VERSION_TEXT    "1.2.0"
 
 #ifndef DESCRIPTION
 #define DESCRIPTION "Odin EQ"
