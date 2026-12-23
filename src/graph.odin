@@ -455,25 +455,7 @@ graph_input :: proc(plot, card: rl.Rectangle) {
 			return
 		}
 		if g.dragging && app.selected >= 0 {
-			delta := mouse + g.drag_offset - node_pos(plot, app.eq.bands[app.selected])
-			any_multi := false
-			for i in 0 ..< app.eq.count { if app.multi[i] && i != app.selected { any_multi = true; break } }
-			if any_multi {
-				scale_f := graph_freq(plot, mouse.x + g.drag_offset.x) / app.eq.bands[app.selected].freq
-				delta_db := graph_db(plot, mouse.y + g.drag_offset.y) - app.eq.bands[app.selected].gain
-				for i in 0 ..< app.eq.count {
-					if !app.multi[i] { continue }
-					b := &app.eq.bands[i]
-					b.freq = clamp(b.freq * scale_f, dsp.FREQ_MIN, dsp.FREQ_MAX)
-					b.gain = clamp(b.gain + delta_db, -dsp.GAIN_MAX, dsp.GAIN_MAX)
-				}
-			} else {
-				b := &app.eq.bands[app.selected]
-				b.freq = graph_freq(plot, mouse.x + g.drag_offset.x)
-				b.gain = graph_db(plot, mouse.y + g.drag_offset.y)
-				b^ = dsp.band_clamped(b^)
-			}
-			_ = delta
+			move_selection(graph_freq(plot, mouse.x + g.drag_offset.x), graph_db(plot, mouse.y + g.drag_offset.y))
 			ui.cursor = .RESIZE_ALL
 		}
 		return
@@ -531,6 +513,27 @@ graph_input :: proc(plot, card: rl.Rectangle) {
 		g.selecting = true
 		g.sel_start = mouse
 		g.sel_now = mouse
+	}
+}
+
+// Takes the held band to `freq` and `gain`, and the other marked bands along. They stop
+// together when the first reaches a limit, so their arrangement never changes.
+@(private="file")
+move_selection :: proc(freq, gain: f64) {
+	held := app.eq.bands[app.selected]
+	low, high, bottom, top := held.freq, held.freq, held.gain, held.gain
+	for b, i in app.eq.bands[:app.eq.count] {
+		if !app.multi[i] { continue }
+		low, high = min(low, b.freq), max(high, b.freq)
+		bottom, top = min(bottom, b.gain), max(top, b.gain)
+	}
+	ratio := clamp(freq / held.freq, dsp.FREQ_MIN / low, dsp.FREQ_MAX / high)
+	rise := clamp(gain - held.gain, -dsp.GAIN_MAX - bottom, dsp.GAIN_MAX - top)
+	for &b, i in app.eq.bands[:app.eq.count] {
+		if !app.multi[i] && i != app.selected { continue }
+		b.freq *= ratio
+		b.gain += rise
+		b = dsp.band_clamped(b) // rounding only
 	}
 }
 

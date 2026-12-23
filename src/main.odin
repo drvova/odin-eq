@@ -10,7 +10,19 @@ import "audio"
 import "dsp"
 
 Dialog :: enum { None, Auto_EQ, Crossfeed, Engine, Settings, Stereo_Import }
-Group  :: struct { active: bool, start, end: dsp.Band, members: [dsp.MAX_BANDS]bool }
+
+// A convolution filter, loaded from a file or made by Auto-EQ.
+Filter :: struct {
+	impulse: dsp.Impulse,
+	path:    string, // owned; "" when made by Auto-EQ
+	precise: bool, // made by Auto-EQ
+}
+
+// One undo step.
+Edit :: struct {
+	eq:     dsp.State,
+	filter: int, // as app.filter
+}
 
 // Another headphone shown on the graph for comparison.
 Overlay :: struct { name: string, curve: dsp.Curve } // both owned
@@ -40,7 +52,6 @@ App :: struct {
 	eq:              dsp.State,
 	selected:        int, // band index or -1
 	multi:           [dsp.MAX_BANDS]bool, // additional selection for group edits
-	group:           Group,
 	channel:         dsp.Channel, // editor channel (Both / Left / Right / Mid / Side)
 	bypass:          bool,
 	inspect:         bool, // audition only the selected band's area
@@ -54,7 +65,9 @@ App :: struct {
 	list_hidden:     bool,
 	preset_name:     string, // owned; display only
 	marks:           [2]f64, // tone frequencies marking a peak or dip; 0 when unset
-	impulse:         dsp.Impulse,
+	filters:         [dynamic]Filter, // kept until exit, because undo can return to any of them
+	filter:          int, // in use: 1 for filters[0] and so on, 0 for none
+	impulse:         dsp.Impulse, // the filter in use; owned by `filters`
 	impulse_path:    string, // owned
 	precise:         bool, // `impulse` was made by Auto-EQ, not loaded from a file
 	measurement:     dsp.Curve, // left channel only while `right` is set
@@ -75,7 +88,7 @@ App :: struct {
 	compiled:        Compile_Key,
 
 	// history[cursor] is the last committed state.
-	history:         [dynamic]dsp.State,
+	history:         [dynamic]Edit,
 	cursor:          int,
 
 	graph:           Graph,
@@ -140,7 +153,7 @@ main :: proc() {
 	resume := session_load()
 	set_theme(app.light)
 	query_capabilities()
-	append(&app.history, app.eq)
+	append(&app.history, Edit{app.eq, app.filter})
 	compile()
 	if resume { start_audio() }
 	defer session_save()
@@ -301,6 +314,7 @@ set_reference :: proc(state: dsp.State, name: string) {
 
 reset_eq :: proc() {
 	app.eq = {auto_preamp = true}
+	if app.precise { unload_impulse() }
 	select_band(-1)
 	set_string(&app.preset_name, "")
 }
@@ -311,10 +325,11 @@ inspecting :: proc() -> bool { return app.inspect && app.selected >= 0 && !app.b
 
 // Records one undo step per finished gesture rather than one per frame.
 commit_history :: proc() {
-	if rl.IsMouseButtonDown(.LEFT) || app.eq == app.history[app.cursor] { return }
+	last := &app.history[app.cursor]
+	if rl.IsMouseButtonDown(.LEFT) || (app.filter == last.filter && app.eq == last.eq) { return }
 	LIMIT :: 200
 	resize(&app.history, app.cursor + 1)
-	append(&app.history, app.eq)
+	append(&app.history, Edit{app.eq, app.filter})
 	if len(app.history) > LIMIT { ordered_remove(&app.history, 0) }
 	app.cursor = len(app.history) - 1
 }
@@ -327,11 +342,8 @@ step_history :: proc(step: int) {
 	next := app.cursor + step
 	if next < 0 || next >= len(app.history) { return }
 	app.cursor = next
-	app.eq = app.history[next]
-	// The precise filter took the place of the Auto-EQ bands that are back now.
-	if app.precise {
-		for b in app.eq.bands[:app.eq.count] { if b.fitted { unload_impulse(); break } }
-	}
+	app.eq = app.history[next].eq
+	if filter := app.history[next].filter; filter != app.filter { select_filter(filter) }
 	select_band(-1)
 	set_string(&app.preset_name, "")
 }

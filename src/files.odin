@@ -204,29 +204,27 @@ load_impulse :: proc(path: string) -> bool {
 	if err != nil { warn("%s could not be read.", filepath.base(path)); return false }
 	loaded, error := dsp.impulse_parse(data)
 	if error != "" { warn("%s %s.", filepath.base(path), error); return false }
-	dsp.impulse_destroy(&app.impulse)
-	app.impulse = loaded
-	app.precise = false
-	set_string(&app.impulse_path, path)
-	impulse_changed()
+	append(&app.filters, Filter{impulse = loaded, path = strings.clone(path)})
+	select_filter(len(app.filters))
 	note("Loaded %s", filepath.base(path))
 	return true
 }
 
 // Takes ownership of a filter made by Auto-EQ.
 use_precise :: proc(impulse: dsp.Impulse) {
-	dsp.impulse_destroy(&app.impulse)
-	app.impulse = impulse
-	app.precise = true
-	saved.precise = false
-	set_string(&app.impulse_path, "")
-	impulse_changed()
+	append(&app.filters, Filter{impulse = impulse, precise = true})
+	select_filter(len(app.filters))
 }
 
-unload_impulse :: proc() {
-	dsp.impulse_destroy(&app.impulse)
-	app.precise = false
-	set_string(&app.impulse_path, "")
+unload_impulse :: proc() { select_filter(0) }
+
+// Applies app.filters[number - 1], or no convolution for 0.
+select_filter :: proc(number: int) {
+	filter: Filter
+	if number > 0 { filter = app.filters[number - 1] }
+	app.filter, app.impulse, app.precise = number, filter.impulse, filter.precise
+	saved.precise = false
+	set_string(&app.impulse_path, filter.path)
 	impulse_changed()
 }
 
@@ -379,9 +377,11 @@ session_load :: proc() -> (resume: bool) {
 	if session.impulse != "" {
 		loaded := load_impulse(session.impulse)
 		if loaded && session.precise {
-			app.precise = true
+			filter := &app.filters[app.filter - 1]
+			set_string(&filter.path, "")
+			filter.precise = true
+			select_filter(app.filter)
 			saved.precise = true
-			set_string(&app.impulse_path, "")
 		} else if !loaded && !session.precise {
 			set_string(&app.impulse_path, session.impulse) // perhaps on a drive that is not connected now
 		}
