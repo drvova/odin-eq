@@ -345,13 +345,13 @@ band_card :: proc(r: rl.Rectangle, i: int) {
 		switch j {
 		case 0:
 			knob({"card-knob", j}, centre, 22, &b.freq, dsp.FREQ_MIN, dsp.FREQ_MAX, dsp.FREQ_MIN, .Logarithmic, color)
-			number_field({"card-value", j}, box, &b.freq, dsp.FREQ_MIN, dsp.FREQ_MAX, .Hertz)
+			number_field({"card-value", j}, box, &b.freq, dsp.FREQ_MIN, dsp.FREQ_MAX, .Hertz, color)
 		case 1:
 			knob({"card-knob", j}, centre, 22, &b.gain, -dsp.GAIN_MAX, dsp.GAIN_MAX, 0, .Linear, color)
-			number_field({"card-value", j}, box, &b.gain, -dsp.GAIN_MAX, dsp.GAIN_MAX, .Decibels)
+			number_field({"card-value", j}, box, &b.gain, -dsp.GAIN_MAX, dsp.GAIN_MAX, .Decibels, color)
 		case 2:
 			knob({"card-knob", j}, centre, 22, &b.q, dsp.Q_MIN, dsp.Q_MAX, dsp.Q_MIN, .Logarithmic, color)
-			number_field({"card-value", j}, box, &b.q, dsp.Q_MIN, dsp.Q_MAX, .Plain)
+			number_field({"card-value", j}, box, &b.q, dsp.Q_MIN, dsp.Q_MAX, .Plain, color)
 		}
 	}
 	// Last, because it invalidates `b`.
@@ -388,7 +388,7 @@ group_card :: proc(r: rl.Rectangle) {
 	explain({box.x, r.y + 8, box.width, 101}, "Scales the gain of all selected bands together")
 	text({box.x, r.y + 8, box.width, 20}, "STRENGTH", theme.muted, .Label, .Center)
 	changed := knob(KNOB, {box.x + 44, r.y + 54}, 22, &g.strength, 0, most, 0, .Linear, theme.accent)
-	changed |= number_field(FIELD, box, &g.strength, 0, most, .Percent)
+	changed |= number_field(FIELD, box, &g.strength, 0, most, .Percent, theme.accent)
 	if changed {
 		for &b, i in app.eq.bands[:app.eq.count] { if app.multi[i] { b.gain = g.base_gains[i] * g.strength / 100 } }
 	}
@@ -426,7 +426,7 @@ draw_grid :: proc(plot: rl.Rectangle) {
 		db := f64(i) * step
 		y := graph_y(plot, db)
 		if y < plot.y - 1 || y > bottom + 1 { continue }
-		rl.DrawRectangleRec({plot.x - 5, y, plot.width + 5, 1.5 if i == 0 else 1}, theme.zero if i == 0 else fade(theme.grid, near))
+		rl.DrawRectangleRec({plot.x - 5, y, plot.width + 5, 1.5 if i == 0 else 1}, theme.zero if i == 0 else fade(theme.grid, near * f32(theme.grid.a) / 255))
 		if app.selected >= 0 && abs(y - selected.y) < 14 { continue }
 		label := "0" if i == 0 else fmt.tprintf("%s%v", "+" if db > 0 else "−", abs(db))
 		text({plot.x - 46, y - 10, 37, 20}, label, fade(theme.muted, 1 if i == 0 else near), .Small, .Right)
@@ -673,6 +673,9 @@ draw_curves :: proc(plot: rl.Rectangle) {
 		}
 		// Bypassed it is only dimmed, because the reference is grey.
 		color := fade(theme.result, (1 if side == front else 0.5) * (0.45 if app.bypass else 1))
+		if side == front && !app.bypass && theme.halo > 0 { // its glow on the display
+			for width in ([4]f32{13, 10, 7, 4.5}) { rl.DrawSplineLinear(raw_data(points[:]), i32(count), width, fade(theme.result, theme.halo)) }
+		}
 		rl.DrawSplineLinear(raw_data(points[:]), i32(count), 2.4, color)
 	}
 

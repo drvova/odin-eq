@@ -243,21 +243,19 @@ graph_header :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 	// Target, centred in the space between.
 	loaded := app.target != nil
 	label := filepath.stem(app.target_path) if loaded else "Choose target"
-	w := min(text_width(label) + 56, right - x - 16)
+	w := min(text_width(label) + (56 if loaded else 42), right - x - 16)
 	t := rl.Rectangle{(x + right - w) / 2, y, w, h}
 	clear := rl.Rectangle{t.x + w - 25, mid - 11, 22, 22}
 	hot := !(loaded && hovered(clear)) && (hovered(t) || ui.active == Id{"target", 0})
 	warm := warmth({"target", 0}, hot)
 	sunken(t, 7, warm)
 	visible := loaded && shown(.Target)
-	icon({t.x + 14, mid}, .Eye if visible else .Eye_Off, theme.muted)
-	text_fitted({t.x + 30, y, w - 54, h}, label, theme.text if visible else rl.ColorLerp(theme.muted, theme.text, warm))
+	icon({t.x + 14, mid}, .Eye if visible else (.Eye_Off if loaded else .File_Up), theme.muted)
+	text_fitted({t.x + 30, y, w - (54 if loaded else 40), h}, label, theme.text if visible else rl.ColorLerp(theme.muted, theme.text, warm))
 	if loaded {
 		if icon_button({"target-clear", 0}, clear, .Close, "Remove target", size = 14) { unload_target() }
-	} else {
-		icon({t.x + w - 13, mid}, .Chevron_Down, theme.muted, 14)
 	}
-	if loaded && hot { tooltip(fmt.tprintf("%s %s", "Hide" if visible else "Show", label)) }
+	if hot { tooltip(fmt.tprintf("%s %s", "Hide" if visible else "Show", label) if loaded else "Load the curve that Auto-EQ should aim for") }
 	if clicked({"target", 0}, t) { if loaded { app.hidden ~= {.Target} } else { open_target() } }
 
 	legend({r.x + 21, r.y + 51, r.width, 26}, plot)
@@ -818,23 +816,26 @@ filter_labels :: proc() -> []string {
 
 // ---- Tone generator ----
 
-TONE_HEIGHT :: 82 + GAP
+TONE_HEIGHT :: 92 + GAP
 
 tone_row :: proc(r: rl.Rectangle) {
 	r := r
 	r = inset(r, GAP, GAP / 2)
 	module(r, theme.dock)
+	module_head(r)
 	t := &app.tone
-	top, row := r.y + 8, r.y + 42
 	H :: 30
+	mid := r.y + (HEAD + r.height) / 2 // of the part below the titles
+	top, row := r.y + 4, mid - H / 2
 
-	play := rl.Vector2{r.x + 36, r.y + r.height / 2}
+	caption :: proc(x, y, w: f32, s: string, align := Align.Center) { text({x, y, w, 24}, s, theme.muted, .Label, align) }
+	caption(r.x + 11, top, 60, "TONE", .Left)
+	play := rl.Vector2{r.x + 36, mid}
 	if round_button({"tone", 0}, play, 17, t.on, theme.tone, "Stop the tone" if t.on else "Play the tone", glows = true) { t.on = !t.on }
 	icon(play + {0 if t.on else 1, 0}, .Pause if t.on else .Play, theme.tone)
 
-	caption :: proc(x, y, w: f32, s: string) { text({x, y, w, 24}, s, theme.muted, .Body, .Center) }
 	x := r.x + 66
-	next :: proc(x: ^f32, w: f32, r: rl.Rectangle) { x^ += w + 10; rule(x^, r.y + 12, r.y + r.height - 12); x^ += 10 }
+	next :: proc(x: ^f32, w: f32, r: rl.Rectangle) { x^ += w + 10; rule(x^, r.y + HEAD + 10, r.y + r.height - 10); x^ += 10 }
 
 	// Frequency takes the slack.
 	FIXED :: 66 + 120 + 170 + 176 + 130 + 282 + 5 * 20 + 14
@@ -847,14 +848,14 @@ tone_row :: proc(r: rl.Rectangle) {
 	pink := t.signal != .Sine
 	kind := 1 if pink else 0
 	explain({x, top, 120, row + H - top}, "Sine: one pure tone. Pink: noise")
-	caption(x, top, 120, "Signal")
+	caption(x, top, 120, "SIGNAL")
 	if segmented({"signal", 0}, {x, row, 120, H}, &kind, {"Sine", "Pink"}, theme.tone) { t.signal = .Sine if kind == 0 else .Octave_Noise }
 	next(&x, 120, r)
 
 	// Pink_Noise, Octave_Noise and Third_Octave_Noise follow Sine in this order.
 	bandwidth := int(t.signal) - 1
 	explain({x, top, 170, row + H - top}, "How wide a range the noise covers" if pink else "Only for pink noise")
-	caption(x, top, 170, "Bandwidth")
+	caption(x, top, 170, "BANDWIDTH")
 	if segmented({"bandwidth", 0}, {x, row, 170, H}, &bandwidth, {"Full", "1 oct", "1/3 oct"}, theme.tone, pink) { t.signal = audio.Signal(bandwidth + 1) }
 	next(&x, 170, r)
 
@@ -862,12 +863,12 @@ tone_row :: proc(r: rl.Rectangle) {
 	channel := 0
 	for c, i in channels { if c == t.channel { channel = i } }
 	explain({x, top, 176, row + H - top}, "Where the tone plays: left, both, right, mid or side")
-	caption(x, top, 176, "Channel")
+	caption(x, top, 176, "CHANNEL")
 	if segmented({"tone-channel", 0}, {x, row, 176, H}, &channel, {"L", "Both", "R", "M", "S"}, theme.tone) { t.channel = channels[channel] }
 	next(&x, 176, r)
 
 	explain({x, top, 130, row + H - top}, "How loud the tone is")
-	text({x, top, 50, 24}, "Level", theme.muted)
+	caption(x, top, 50, "LEVEL", .Left)
 	number_field({"tone-level", 0}, {x + 50, top, 80 + NUMBER_PAD, 24}, &t.level_db, -80, -6, .Decibels, boxed = false, align = .Right)
 	wedge({"tone-wedge", 0}, {x + 4, row + 6, 122, 18}, &t.level_db, -80, -6, theme.tone)
 	next(&x, 130, r)
@@ -880,11 +881,11 @@ tone_row :: proc(r: rl.Rectangle) {
 		text({r.x, r.y + 26, r.width, 20}, label, theme.text, .Body, .Center)
 		return pressed, {r.x + 18, r.y + 6, 22, 20}
 	}
-	y := r.y + r.height - 58
+	y := mid - 25
+	if app.marks == 0 { caption(x, top, 121, "EDGES") }
 	for name, i in ([2]string{"Start", "End"}) {
 		marked := app.marks[i] > 0
-		label := format_number(app.marks[i], .Hertz) if marked else "–"
-		text({x, r.y + 5, 58, 16}, label, theme.muted, .Unit, .Center)
+		if marked { text({x, top, 58, 24}, format_number(app.marks[i], .Hertz), theme.tone, .Unit, .Center) }
 		pressed, art := big({"mark", i}, x, y, name, "Mark this edge at the tone's frequency", marked)
 		icon({art.x + 11, art.y + 10}, .Flag, theme.tone)
 		if pressed { app.marks[i] = 0 if marked else t.freq }
@@ -892,7 +893,7 @@ tone_row :: proc(r: rl.Rectangle) {
 	}
 	if icon_button({"marks-reset", 0}, {x, y + 13, 24, 24}, .Reset, "Clear the marks", theme.tone, app.marks != 0, 14) { app.marks = 0 }
 	x += 29
-	text({x, r.y + 5, 121, 16}, "I hear a", theme.muted, .Unit, .Center)
+	caption(x, top, 121, "I HEAR A")
 	for name, i in ([2]string{"Peak", "Dip"}) {
 		pressed, art := big({"heard", i}, x, y, name, "Add a cut here" if i == 0 else "Add a boost here")
 		draw_filter_shape(art, .Peak, 7 if i == 0 else -7, 1.2, theme.tone, 1.8)

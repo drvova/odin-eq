@@ -25,7 +25,8 @@ Theme :: struct {
 	card:       rl.Color, // floating surface
 	line:       rl.Color,
 	border:     rl.Color,
-	grid, grid_major, zero: rl.Color,
+	grid, grid_major: rl.Color, // see-through, to show on the lit part of the display as well
+	zero:       rl.Color,
 	text, muted, faint: rl.Color,
 	accent:     rl.Color,
 	accent_fill, accent_ink: rl.Color, // solid accent control and the text on it
@@ -44,6 +45,7 @@ Theme :: struct {
 	knob:       rl.Color,
 	tint, ember: f32, // how much colour is in the fill of a control that is on, and in the rim of a lit key
 	float:      f32, // the strength of the shadow under floating surfaces
+	halo:       f32, // the strength of the light around a lit line, which only shows on a dark display
 }
 
 @(private="file", rodata)
@@ -51,7 +53,7 @@ DARK := Theme{
 	bg = {14, 15, 16, 255}, bar = {17, 18, 19, 255}, side = {33, 34, 36, 255}, dock = {45, 46, 49, 255}, spot = {58, 61, 67, 255},
 	well = {13, 14, 15, 255}, field = {64, 66, 70, 255}, card = {42, 44, 47, 255},
 	line = {50, 52, 56, 255}, border = {74, 77, 82, 255},
-	grid = {33, 35, 37, 255}, grid_major = {48, 50, 54, 255}, zero = {108, 110, 114, 255},
+	grid = {255, 255, 255, 20}, grid_major = {255, 255, 255, 38}, zero = {108, 110, 114, 255},
 	text = {236, 238, 240, 255}, muted = {184, 187, 192, 255}, faint = {134, 138, 144, 255},
 	accent = {110, 231, 192, 255}, accent_fill = {255, 233, 150, 255}, accent_ink = {38, 32, 20, 255},
 	result = {255, 219, 131, 255}, original = {185, 169, 226, 255}, tone = {128, 184, 255, 255},
@@ -61,7 +63,7 @@ DARK := Theme{
 		{239, 152, 115, 255}, {163, 183, 252, 255}, {228, 127, 158, 255},
 	},
 	lift = 0.1, drop = 0.14, edge = {{255, 255, 255, 46}, {0, 0, 0, 90}}, shadow = 0.45, seam = 0.75, shine = 0.13, cap = {84, 87, 92, 255}, knob = {26, 27, 29, 255},
-	tint = 0.26, ember = 0.55, float = 0.5,
+	tint = 0.26, ember = 0.55, float = 0.5, halo = 0.045,
 }
 
 @(private="file", rodata)
@@ -69,7 +71,7 @@ LIGHT := Theme{
 	bg = {246, 247, 247, 255}, bar = {218, 221, 224, 255}, side = {238, 240, 241, 255}, dock = {238, 240, 241, 255}, spot = {255, 255, 255, 255},
 	well = {247, 249, 250, 255}, field = {255, 255, 255, 255}, card = {239, 242, 244, 255},
 	line = {205, 211, 216, 255}, border = {197, 203, 210, 255},
-	grid = {223, 226, 228, 255}, grid_major = {206, 211, 215, 255}, zero = {152, 155, 161, 255},
+	grid = {20, 40, 60, 24}, grid_major = {20, 40, 60, 46}, zero = {152, 155, 161, 255},
 	text = {33, 41, 50, 255}, muted = {83, 96, 110, 255}, faint = {114, 125, 135, 255},
 	accent = {16, 104, 82, 255}, accent_fill = {135, 97, 23, 255}, accent_ink = {255, 255, 255, 255},
 	result = {134, 85, 10, 255}, original = {106, 80, 159, 255}, tone = {32, 94, 160, 255},
@@ -79,7 +81,7 @@ LIGHT := Theme{
 		{155, 68, 32, 255}, {70, 90, 162, 255}, {162, 55, 93, 255},
 	},
 	lift = 0.12, drop = 0.07, edge = {{120, 132, 146, 80}, {90, 102, 116, 150}}, shadow = 0.1, seam = 0.16, shine = 0.9, cap = {255, 255, 255, 255}, knob = {255, 255, 255, 255},
-	tint = 0.1, ember = 0.2, float = 0.13,
+	tint = 0.1, ember = 0.2, float = 0.13, halo = 0,
 }
 
 theme: Theme
@@ -596,16 +598,17 @@ scroll_mark :: proc(x, y, height, overflow, scroll: f32) {
 // The gap between the modules of the window.
 GAP :: 8
 MODULE_RADIUS :: 10
+HEAD :: 31 // the height of a module's title strip
 
 // A panel of the window, which holds the controls that belong together.
 module :: proc(r: rl.Rectangle, fill: rl.Color) { raised(r, fill, MODULE_RADIUS) }
 
 // The darker strip at the top of a module, which holds its titles.
-module_head :: proc(r: rl.Rectangle, height: f32 = 31) {
+module_head :: proc(r: rl.Rectangle, height: f32 = HEAD, radius: f32 = MODULE_RADIUS) {
 	area := inset(on_pixels(r), 1, 1) // inside its edge
 	strip := rl.Rectangle{area.x, area.y, area.width, height - 1}
 	bottom := strip.y + strip.height
-	outer := perimeter(area, MODULE_RADIUS - 1)
+	outer := perimeter(area, radius - 1)
 	for &p in outer { p.y = min(p.y, bottom) }
 	shade := fade(rl.BLACK, theme.shadow * 0.5)
 	gradient(strip, outer[:], {shade, shade})
@@ -842,7 +845,6 @@ round_button :: proc(id: Id, centre: rl.Vector2, radius: f32, on: bool, tint: rl
 	return
 }
 
-// Shown next frame at the pointer; one widget wins.
 // Explains the control whose area was the last to pass `hovered`.
 tooltip :: proc(s: string) { ui.tip, ui.tip_at = s, ui.pointed }
 
@@ -908,7 +910,6 @@ primary_button :: proc(id: Id, r: rl.Rectangle, label: string, enabled := true) 
 	return result
 }
 
-// A borderless icon centred in `r`.
 // The key under an icon that shows or hides something, while it is on.
 lit_key :: proc(id: Id, r: rl.Rectangle, on: bool) {
 	t := lit_up(id, on)
@@ -917,6 +918,7 @@ lit_key :: proc(id: Id, r: rl.Rectangle, on: bool) {
 	key(r, tinted(theme.accent), 6)
 }
 
+// A borderless icon centred in `r`.
 icon_button :: proc(id: Id, r: rl.Rectangle, i: Icon, tip := "", color := rl.Color{}, enabled := true, size: f32 = ICON_PX) -> bool {
 	hot := hovered(r) || ui.active == id
 	if hot && tip != "" { tooltip(tip) }
@@ -1086,7 +1088,11 @@ ruler :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, tint: rl.Color,
 		rl.DrawRectangleRec({snap(r.x + r.width * f32(i) / STEPS), mid - h / 2, line, h}, color)
 	}
 	x := r.x + r.width * f32(clamp((value^ - lo) / (hi - lo), 0, 1))
-	handle(x, inset(r, 0, 1), tint if enabled else theme.faint, id, enabled && (hovered(inset(r, -6, -4)) || ui.active == id))
+	if enabled {
+		handle(x, inset(r, 0, 1), tint, id, hovered(inset(r, -6, -4)) || ui.active == id)
+	} else { // only a pointer, because there is nothing to hold
+		rounded({snap(x) - 1, r.y + 1, 2, r.height - 2}, theme.muted, 1)
+	}
 	return
 }
 
@@ -1399,11 +1405,13 @@ draw_dialog :: proc(w, h: f32) {
 }
 
 dialog_frame :: proc(title: string, w, h, cw, ch: f32) -> rl.Rectangle {
+	TITLE :: 41
 	r := rl.Rectangle{(w - cw) / 2, (h - ch) / 2, cw, ch}
 	shadow(r, 14)
 	raised(r, theme.card, 14)
+	module_head(r, TITLE, 14)
 	outline(r, theme.border, 14)
-	text({r.x + 20, r.y + 14, r.width - 40, 30}, title, theme.text, .Title)
+	text({r.x + 20, r.y, r.width - 40, TITLE}, title, theme.text, .Title)
 	return r
 }
 
