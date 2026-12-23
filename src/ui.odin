@@ -555,8 +555,9 @@ draw_tooltip :: proc() {
 	r := rl.Rectangle{ui.tip_at.x + 14, ui.tip_at.y + 18, w, 26}
 	r.x = min(r.x, ui.width - 4 - r.width)
 	if r.y + r.height > ui.height { r.y = ui.tip_at.y - 32 }
-	rounded(r, theme.card)
-	outline(r, theme.border)
+	shadow(r, 6)
+	raised(r, theme.card, 6)
+	outline(r, theme.border, 6)
 	text_fitted(inset(r, 8, 0), ui.tip, theme.text, .Small)
 }
 
@@ -586,6 +587,9 @@ primary_button :: proc(id: Id, r: rl.Rectangle, label: string, enabled := true) 
 }
 
 // A borderless icon centred in `r`.
+// The key under an icon that shows or hides something, while it is on.
+lit_key :: proc(r: rl.Rectangle, on: bool) { if on { raised(r, tinted(theme.accent), 6) } }
+
 icon_button :: proc(id: Id, r: rl.Rectangle, i: Icon, tip := "", color := rl.Color{}, enabled := true, size: f32 = ICON_PX) -> bool {
 	hot := hovered(r) || ui.active == id
 	if hot && tip != "" { tooltip(tip) }

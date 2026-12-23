@@ -210,6 +210,7 @@ graph_header :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 
 	// View controls, right-aligned with the plot.
 	right := plot.x + plot.width + 8
+	lit_key({right - 28, mid - 14, 28, 28}, !app.list_hidden)
 	if icon_button({"list", 0}, {right - 28, mid - 14, 28, 28}, .List, "Show or hide the band list", theme.muted if app.list_hidden else theme.accent) {
 		app.list_hidden = !app.list_hidden
 	}
@@ -219,15 +220,17 @@ graph_header :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 	@(static, rodata) ranges := []f64{6, 12, 20, 24}
 	labels := make([]string, len(ranges), context.temp_allocator)
 	for v, i in ranges { labels[i] = fmt.tprintf("±%.0f dB", v) }
-	if choice, _ := dropdown({"range", 0}, {right, y, 84, h}, fmt.tprintf("±%.0f dB", app.graph.range_db), labels, color = theme.muted); choice >= 0 {
+	if choice, _ := dropdown({"range", 0}, {right, y, 84, h}, fmt.tprintf("±%.0f dB", app.graph.range_db), labels, boxed = true); choice >= 0 {
 		app.graph.range_db = ranges[choice]
 	}
-	right -= 34
+	right -= 36
+	lit_key({right, mid - 14, 28, 28}, app.graph.all_curves)
 	if icon_button({"all-curves", 0}, {right, mid - 14, 28, 28}, .Curves, "Show each band's curve", theme.accent if app.graph.all_curves else theme.muted) {
 		app.graph.all_curves = !app.graph.all_curves
 	}
 	right -= 34
 	bars := rl.Rectangle{right, mid - 14, 28, 28}
+	lit_key(bars, app.spectrum)
 	if highlight({"spectrum", 0}, bars) { tooltip("Show the spectrum of what is playing") }
 	if clicked({"spectrum", 0}, bars) { app.spectrum = !app.spectrum }
 	for height, i in ([4]f32{6, 13, 9, 15}) {
@@ -240,7 +243,8 @@ graph_header :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 	w := min(text_width(label) + 56, right - x - 16)
 	t := rl.Rectangle{(x + right - w) / 2, y, w, h}
 	clear := rl.Rectangle{t.x + w - 25, mid - 11, 22, 22}
-	hot := !(loaded && hovered(clear)) && highlight({"target", 0}, t)
+	hot := !(loaded && hovered(clear)) && (hovered(t) || ui.active == Id{"target", 0})
+	sunken(t, 7, hot)
 	visible := loaded && shown(.Target)
 	icon({t.x + 14, mid}, .Eye if visible else .Eye_Off, theme.muted)
 	text_fitted({t.x + 30, y, w - 54, h}, label, theme.text if visible || hot else theme.muted)
@@ -369,7 +373,7 @@ band_list :: proc(r: rl.Rectangle) {
 	text({r.x + 18, r.y + 12, 60, 30}, "Bands", theme.text, .Title)
 	text({r.x + 26 + text_width("Bands", .Title), r.y + 13, 40, 30}, fmt.tprint(app.eq.count), theme.muted)
 	add := rl.Rectangle{r.x + r.width - 88, r.y + 12, 72, 30}
-	highlight({"add", 0}, add)
+	raised(add, lit(theme.field, hovered(add)), 7, ui.active == Id{"add", 0})
 	icon({add.x + 15, add.y + 15}, .Plus, theme.accent, 14)
 	text({add.x + 30, add.y, 40, 30}, "Add")
 	if clicked({"add", 0}, add) { add_band(1000, 0) }
@@ -384,6 +388,7 @@ band_list :: proc(r: rl.Rectangle) {
 	}
 
 	lock := rl.Rectangle{sort.x - 30, add.y + 1, 28, 28}
+	lit_key(lock, app.locked)
 	if highlight({"lock", 0}, lock) { tooltip("Unlock the bands" if app.locked else "Lock the bands against changes by mouse") }
 	if clicked({"lock", 0}, lock) { app.locked = !app.locked }
 	tint := theme.accent if app.locked else theme.muted
@@ -391,15 +396,18 @@ band_list :: proc(r: rl.Rectangle) {
 	rl.DrawRing(hinge, 3, 4.5, 180, 360, 16, tint)
 	rounded({lock.x + 8, lock.y + 13, 12, 8}, tint, 1.5)
 
-	for column in ([4]struct { x: f32, label: string }{{53, "CH"}, {130, "Hz"}, {194, "dB"}, {248, "Q"}}) {
-		text({r.x + column.x - 20, r.y + 52, 40, 20}, column.label, theme.muted, .Small, .Center)
-	}
-
 	list := rl.Rectangle{r.x + 1, r.y + 77, r.width - 1, r.height - 77}
 	if app.eq.count == 0 {
-		text({list.x + 17, list.y + 8, list.width, 22}, "No bands yet", theme.muted)
-		text({list.x + 17, list.y + 30, list.width, 20}, "Double-click the graph, or press Add.", theme.faint, .Small)
+		top := list.y + max((list.height - 130) / 2 - 20, 0)
+		centre := rl.Vector2{list.x + list.width / 2, top + 24}
+		raised_disc(centre, 24, theme.field)
+		icon(centre, .Curves, theme.accent)
+		text({list.x, top + 64, list.width, 22}, "No bands yet", theme.text, .Body, .Center)
+		text({list.x, top + 88, list.width, 20}, "Double-click the graph, or press Add.", theme.muted, .Small, .Center)
 		return
+	}
+	for column in ([4]struct { x: f32, label: string }{{53, "CH"}, {130, "Hz"}, {194, "dB"}, {248, "Q"}}) {
+		text({r.x + column.x - 20, r.y + 52, 40, 20}, column.label, theme.muted, .Small, .Center)
 	}
 
 	overflow := max(0, f32(app.eq.count) * BAND_ROW - list.height)
