@@ -6,7 +6,7 @@
 //
 // The cable replaces the first two stages: the render thread reads it directly.
 //
-// The render thread runs: clock correction, convolution, upsampling, test signal,
+// The render thread runs: clock correction, convolution, plugins, upsampling, test signal,
 // equalizer, monitoring, volume and automatic headroom. Everything adjusted by ear sits after the
 // long filters, so changes are heard at once whatever their delay.
 package audio
@@ -20,11 +20,13 @@ import "core:time"
 import ma "vendor:miniaudio"
 
 import "../dsp"
+import "../vst3"
 
 @(private) LATENCY_SECONDS :: 0.025 // capture buffer
 @(private) PERIOD_MS       :: 10
 @(private) BLOCK           :: 256
 @(private) MAX_FACTOR      :: 16
+MAX_PLUGINS :: 8
 
 Device :: struct {
 	id:         ma.device_id,
@@ -88,6 +90,8 @@ Engine :: struct {
 	renderer:        ^thread.Thread,
 	stop:            bool, // atomic
 	convolution:     dsp.Convolver, // block is 0 when unused
+	plugins:         [MAX_PLUGINS]^vst3.Plugin, // not owned
+	plugin_count:    int,
 	upsampler:       dsp.Convolver, // block is 0 when unused
 	generator:       Generator,
 	processor:       dsp.Processor,
@@ -146,13 +150,14 @@ engine_find_device :: proc(e: ^Engine, name: string) -> (^Device, bool) {
 	return nil, false
 }
 
-// `impulse` may be nil. Its samples are copied, not retained. Settings must be
+// `impulse` may be nil. Its samples are copied, not retained. Plugins must stay loaded until
+// the engine stops. Settings must be
 // published again after every start, because `sample_rate` may have changed.
 //
 // The cable's rate follows the app playing, so the requested configuration may not
 // suit it. Upsampling is then reduced, and exclusive mode given up, as far as the
 // output device requires; `engine.config` holds the result.
-engine_start :: proc(e: ^Engine, source_name, output_name: string, config: Output_Config, impulse: ^dsp.Impulse) -> (error: string) {
+engine_start :: proc(e: ^Engine, source_name, output_name: string, config: Output_Config, impulse: ^dsp.Impulse, plugins: []^vst3.Plugin = nil) -> (error: string) {
 	engine_stop(e)
 	assert(config.factor >= 1 && config.factor <= MAX_FACTOR && (config.factor == 1 || config.exclusive))
 	if source_name == output_name {
@@ -180,6 +185,7 @@ engine_start :: proc(e: ^Engine, source_name, output_name: string, config: Outpu
 
 	e.config = config
 	e.sample_rate = e.source_rate * f64(config.factor)
+	e.plugin_count = copy(e.plugins[:], plugins)
 	prepare(e, impulse)
 
 	e.running = true
@@ -331,6 +337,10 @@ prepare :: proc(e: ^Engine, impulse: ^dsp.Impulse) {
 	dsp.processor_init(&e.processor, e.sample_rate)
 
 	delay := LOOKAHEAD // source frames
+	for p in e.plugins[:e.plugin_count] {
+		vst3.prepare(p, e.source_rate)
+		delay += p.latency
+	}
 	largest_block := 0
 	if impulse != nil && dsp.impulse_loaded(impulse) {
 		mono := raw_data(impulse.samples[0]) == raw_data(impulse.samples[1])
@@ -389,6 +399,8 @@ render_block :: proc(e: ^Engine) {
 	discard_invalid(source[:])
 	raise_peak(&e.input_peak, block_peak(source[:]))
 	if e.convolution.block > 0 { dsp.convolver_run(&e.convolution, source[:], source[:]) }
+	for p in e.plugins[:e.plugin_count] { vst3.run(p, source[:]) }
+	if e.plugin_count > 0 { discard_invalid(source[:]) }
 
 	buffer: [BLOCK * MAX_FACTOR]dsp.Frame
 	block := buffer[:BLOCK * e.config.factor]

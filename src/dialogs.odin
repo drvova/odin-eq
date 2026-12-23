@@ -320,7 +320,7 @@ draw_shortcuts_dialog :: proc(w, h: f32) {
 		{"", "Files and window"},
 		{"Ctrl+O, Ctrl+S", "Open, save"},
 		{"Ctrl+Shift+S", "Save as"},
-		{"V", "Volume mixer"},
+		{"V, P", "Volume mixer, plugins"},
 		{"L", "Light or dark"},
 	}
 	@(static, rodata) right := []Row{

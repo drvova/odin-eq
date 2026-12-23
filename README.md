@@ -58,6 +58,7 @@ The setup is not signed, so Windows may warn about an unknown publisher.
 | Mute, dim | M, D |
 | Output A, B or C | F2, F3, F4 |
 | Volume mixer | V |
+| Plugins | P |
 | The same while another app is in front | Settings > Shortcuts > Hot keys |
 | Set the volume to a stored level | 1, 2, 3, or the keys above the volume; right-click one to store the present volume |
 | Compare with a reference | **A/B**; choose the reference beside it |
@@ -115,6 +116,12 @@ one value when pressed and 0 when released.
 Send `/eq/volume` with a level in dB, or the name of an action: `/eq/mute`, `/eq/dim`, `/eq/mono`,
 `/eq/bypass`, `/eq/compare` and `/eq/power` with 1 or 0, or without a value to change over;
 `/eq/volume_up`, `/eq/volume_down`, `/eq/volume_1` to `_3`, `/eq/output_a` to `_c` and `/eq/show`.
+
+**Plugins** (P) puts up to eight VST 3 effects before the EQ, for all outputs. EQ finds them in
+`C:\Program Files\Common Files\VST3` and `%LOCALAPPDATA%\Programs\Common\VST3`. They have to be
+64-bit and work in stereo; instruments and VST 2 are not supported. Undo does not cover them.
+Plugins run inside EQ, so one that crashes closes EQ too. If that happens within ten seconds of
+loading, EQ starts with all plugins off the next time.
 
 **Phone remote**: turn it on under Settings > Phone, then scan the code with a phone on the same
 network. It shows the volume, outputs, switches and loudness; there is nothing to install. The code
@@ -204,6 +211,7 @@ The version number is in `src/eq.rc`.
 ## Layout
 
 - `src/dsp`: filters, FFT convolution, upsampling, presets, curves. No device or UI code.
+- `src/vst3`: loads and runs VST 3 plugins, after Steinberg's interfaces.
 - `src/remote`: reads MIDI, OSC and web requests, and makes the QR code.
 - `src/audio`: capture, clock correction, shared and exclusive output, tone generator.
 - `driver`: the optional virtual output device (C++, Windows Driver Kit).

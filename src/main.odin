@@ -12,7 +12,7 @@ import "audio"
 import "dsp"
 import "remote"
 
-Dialog :: enum { None, Auto_EQ, Crossfeed, Engine, Settings, Stereo_Import, Setup, Shortcuts, Replace_WAV, Mixer, Hot_Keys, Phone }
+Dialog :: enum { None, Auto_EQ, Crossfeed, Engine, Settings, Stereo_Import, Setup, Shortcuts, Replace_WAV, Mixer, Hot_Keys, Phone, Plugins }
 
 // A convolution filter, loaded from a file or made by Auto-EQ.
 Filter :: struct {
@@ -80,6 +80,7 @@ App :: struct {
 	midi:            [Action]remote.Midi_Control,
 	osc:             Osc_Config,
 	phone:           Phone,
+	inserts:         [dynamic]Insert, // see plugins.odin
 	mixer:           audio.Mixer, // filled only while its dialog shows
 	mixer_scroll:    f32,
 	compare:         Comparison,
@@ -199,6 +200,7 @@ run_app :: proc(minimized: bool) {
 	app.engine = new(audio.Engine)
 	if error := audio.engine_init(app.engine); error != "" { warn("%s", error) }
 	defer audio.engine_destroy(app.engine)
+	defer plugins_destroy()
 
 	resume := session_load()
 	set_theme(app.light)
@@ -223,6 +225,7 @@ run_app :: proc(minimized: bool) {
 	was_focused := true
 	frame_rate: i32
 	for !rl.WindowShouldClose() {
+		plugins_update()
 		if tray_update() { break }
 		hot_keys_update()
 		remote_update()
@@ -357,6 +360,7 @@ shortcuts :: proc() {
 	case rl.IsKeyPressed(.THREE):  app.volume_db = app.volume_keys[2]
 	case rl.IsKeyPressed(.B):      toggle_comparison()
 	case rl.IsKeyPressed(.V):      app.dialog = .Mixer
+	case rl.IsKeyPressed(.P):      open_plugins()
 	case rl.IsKeyPressed(.T):      toggle_tone_panel()
 	case rl.IsKeyPressed(.I):      app.inspect = app.selected >= 0 && !app.inspect
 	case rl.IsKeyPressed(.L):      cycle_theme()
@@ -564,7 +568,7 @@ listening_preamp :: proc() -> f64 {
 
 start_audio :: proc() {
 	if app.source == "" || app.output == "" { open_setup(); return }
-	if error := audio.engine_start(app.engine, app.source, app.output, app.output_config, &app.impulse); error != "" {
+	if error := audio.engine_start(app.engine, app.source, app.output, app.output_config, &app.impulse, loaded_plugins()); error != "" {
 		if block_detect() || missing_device() != "" || rl.GetTime() < app.block.recover_until {
 			app.block.waiting = true
 		} else {

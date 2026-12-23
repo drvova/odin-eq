@@ -564,6 +564,13 @@ heading :: proc(x, y, w: f32, title: string, color := rl.Color{}, align := Align
 @(private="file")
 chain :: proc(x, top, row1, row2: f32) {
 	heading(x + 15, top - 12, 100, "CHAIN")
+	on := 0
+	for insert in app.inserts { if insert.on { on += 1 } }
+	link := rl.Rectangle{x + 98, top - 2, 78, 20}
+	explain(link, "VST 3 plugins before the EQ")
+	highlight({"plugins", 0}, link)
+	text(link, "Plugins" if on == 0 else counted(on, "plugin"), theme.accent if on > 0 else theme.muted, .Small, .Center)
+	if clicked({"plugins", 0}, link) { open_plugins() }
 	row :: proc(index: int, x, mid: f32, id: Id, glyph: Icon, label: string, on: bool) -> (area: rl.Rectangle, power: bool) {
 		area = {x + 11, mid - 13, 142, 26}
 		highlight(id, area)

@@ -1406,6 +1406,7 @@ draw_dialog :: proc(w, h: f32) {
 	case .Mixer:          draw_mixer_dialog(w, h)
 	case .Hot_Keys:       draw_hot_keys_dialog(w, h)
 	case .Phone:          draw_phone_dialog(w, h)
+	case .Plugins:        draw_plugins_dialog(w, h)
 	}
 }
 

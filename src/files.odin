@@ -444,6 +444,7 @@ Session :: struct {
 	midi:           []Saved_Midi,
 	osc:            Osc_Config,
 	phone:          Phone,
+	plugins:        []Saved_Plugin,
 	light:          bool,
 	channel:        int,
 	export_without_headroom: bool,
@@ -623,6 +624,7 @@ session_save :: proc(only_changes := false) {
 	for control, action in app.midi {
 		if control.kind != .None { append(&midi, Saved_Midi{action = fmt.tprint(action), kind = control.kind, channel = control.channel, number = control.number}) }
 	}
+	session.plugins = plugins_session()
 	session.midi, session.osc, session.phone = midi[:], app.osc, app.phone
 	data, err := json.marshal(session, {pretty = true}, context.temp_allocator)
 	eq := dsp.preset_format(&app.eq, app.eq.preamp, context.temp_allocator)
@@ -674,6 +676,7 @@ session_load :: proc() -> (resume: bool) {
 	for s in session.hot_keys {
 		if action, known := reflect.enum_from_name(Action, s.action); known && usable({s.key, s.modifiers}) { app.hot_keys[action] = {s.key, s.modifiers} }
 	}
+	plugins_restore(session.plugins)
 	app.phone.on = session.phone.on
 	set_string(&app.phone.key, session.phone.key)
 	for s in session.midi {
