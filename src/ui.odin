@@ -1050,8 +1050,10 @@ dialog_frame :: proc(title: string, w, h, cw, ch: f32) -> rl.Rectangle {
 
 @(private="file")
 draw_crossfeed_dialog :: proc(w, h: f32) {
-	r := dialog_frame("Crossfeed", w, h, 500, 240)
-	y := r.y + 56
+	r := dialog_frame("Crossfeed", w, h, 500, 278)
+	y := r.y + 50
+	toggle({"cf-on", 0}, {r.x + 20, y, r.width - 40, 30}, &app.monitor.crossfeed, "Enable crossfeed")
+	y += 44
 	presets := []string{"Jan Meier", "Chu Moy", "Custom"}
 	selected := 2
 	if abs(app.monitor.cutoff_hz - 650) < 1 && abs(app.monitor.feed_db + 9.5) < 0.1 { selected = 0 }
@@ -1067,16 +1069,23 @@ draw_crossfeed_dialog :: proc(w, h: f32) {
 	if number_field({"cf-cutoff", 0}, {r.x + 20, y + 20, 220, 34}, &app.monitor.cutoff_hz, 300, 2000, .Hertz) {}
 	text({r.x + 260, y, 200, 18}, "Opposite / direct", theme.muted, .Small)
 	if number_field({"cf-feed", 0}, {r.x + 260, y + 20, 220, 34}, &app.monitor.feed_db, -15, -1, .Decibels) {}
-	y += 74
-	if toggle({"cf-on", 0}, {r.x + 20, y, 200, 34}, &app.monitor.crossfeed, "Enable crossfeed") {}
-	if primary_button({"cf-close", 0}, {r.x + r.width - 140, y, 120, 34}, "Done") { app.dialog = .None }
+	if primary_button({"cf-close", 0}, {r.x + r.width - 140, r.y + r.height - 52, 120, 36}, "Done") { app.dialog = .None }
+}
+
+// The title of a group of settings, with a line to the end of the row.
+section :: proc(r: rl.Rectangle, title: string) {
+	text(r, title, theme.muted, .Small)
+	left := r.x + text_width(title, .Small) + 12
+	rl.DrawRectangleRec({left, snap(r.y + r.height / 2), r.x + r.width - left, 1}, theme.border)
 }
 
 // Everything about playback that is set once and then left alone.
 @(private="file")
 draw_settings_dialog :: proc(w, h: f32) {
-	r := dialog_frame("Settings", w, h, 460, 402)
-	x, y, width := r.x + 20, r.y + 58, r.width - 40
+	r := dialog_frame("Settings", w, h, 460, 488)
+	x, y, width := r.x + 20, r.y + 48, r.width - 40
+	section({x, y, width, 28}, "Devices")
+	y += 32
 	exclusive := app.output_config.exclusive
 	if toggle({"exclusive", 0}, {x, y, width, 30}, &exclusive, "Exclusive mode") {
 		config := app.output_config
@@ -1099,14 +1108,18 @@ draw_settings_dialog :: proc(w, h: f32) {
 	}
 	y += 28
 	text({x, y, width, 18}, "Sends apps to EQ while it runs, and back to your device afterwards.", theme.muted, .Small)
-	y += 34
+	y += 28
+	section({x, y, width, 28}, "Sound")
+	y += 32
 	toggle({"mono", 0}, {x, y, width, 30}, &app.monitor.mono, "Mono")
 	y += 36
 	toggle({"invert", 0}, {x, y, width, 30}, &app.monitor.invert, "Invert polarity")
-	y += 36
+	y += 34
+	section({x, y, width, 28}, "Export")
+	y += 32
 	headroom := !app.export_without_headroom
 	if toggle({"export-headroom", 0}, {x, y, width, 30}, &headroom, "Include Auto and AHR in exported preamp") { app.export_without_headroom = !headroom }
-	y += 48
+	y = r.y + r.height - 52
 	if button({"settings-crossfeed", 0}, {x, y, 120, 36}, "Crossfeed…") { app.dialog = .Crossfeed }
 	if button({"settings-shortcuts", 0}, {x + 128, y, 120, 36}, "Shortcuts…") { app.dialog = .Shortcuts }
 	if primary_button({"settings-close", 0}, {r.x + r.width - 140, y, 120, 36}, "Done") { app.dialog = .None }

@@ -215,8 +215,7 @@ draw_keys :: proc(left, y: f32, shortcuts: string) {
 		keys := shortcut
 		for key in strings.split_iterator(&keys, "+") {
 			cap := rl.Rectangle{x, y, max(text_width(key, .Small) + 12, 20), 20}
-			rounded(cap, theme.well, 5)
-			outline(cap, theme.border, 5)
+			raised(cap, theme.cap, 5)
 			text(cap, key, theme.text, .Small, .Center)
 			x += cap.width + 3
 		}
@@ -225,32 +224,46 @@ draw_keys :: proc(left, y: f32, shortcuts: string) {
 }
 
 draw_shortcuts_dialog :: proc(w, h: f32) {
-	@(static, rodata) keys := [][2]string{
+	Row :: [2]string // without keys, the title of a group
+	@(static, rodata) left := []Row{
+		{"", "Bands"},
 		{"Tab, Shift+Tab", "Next or previous band"},
 		{"Left, Right", "Frequency"},
 		{"Up, Down", "Gain"},
 		{"PgUp, PgDn", "Q"},
 		{"Shift", "Finer steps"},
-		{"Delete", "Delete the selected bands"},
-		{"Ctrl+A, Esc", "Select all, select none"},
-		{"Ctrl+C, Ctrl+V", "Copy, paste bands as text"},
-		{"Ctrl+Z, Ctrl+Y", "Undo, redo"},
+		{"I", "Hear only the band's range"},
+		{"", "Files and window"},
 		{"Ctrl+O, Ctrl+S", "Open, save"},
 		{"Ctrl+Shift+S", "Save as"},
+		{"L", "Light or dark"},
+	}
+	@(static, rodata) right := []Row{
+		{"", "Editing"},
+		{"Ctrl+A, Esc", "Select all, select none"},
+		{"Delete", "Delete the selected bands"},
+		{"Ctrl+C, Ctrl+V", "Copy, paste bands as text"},
+		{"Ctrl+Z, Ctrl+Y", "Undo, redo"},
+		{"", "Listening"},
 		{"Space", "Bypass"},
 		{"B", "Compare"},
 		{"M", "Mute"},
-		{"I", "Hear only the selected band's range"},
 		{"T", "Tone generator"},
-		{"L", "Light or dark"},
 	}
-	ROW :: 26
-	r := dialog_frame("Keyboard shortcuts", w, h, 460, 56 + f32(len(keys)) * ROW + 66)
-	y := r.y + 52
-	for row in keys {
-		draw_keys(r.x + 20, y + 3, row[0])
-		text({r.x + 190, y, r.width - 210, ROW}, row[1], theme.muted, .Small)
-		y += ROW
+	ROW, TITLE, COLUMN, GAP :: 28, 36, 340, 32
+	r := dialog_frame("Keyboard shortcuts", w, h, 2 * COLUMN + GAP + 40, 48 + 2 * TITLE + f32(len(left) - 2) * ROW + 70)
+	for rows, column in ([2][]Row{left, right}) {
+		x, y := r.x + 20 + f32(column) * (COLUMN + GAP), r.y + 48
+		for row in rows {
+			if row[0] == "" {
+				section({x, y, COLUMN, TITLE}, row[1])
+				y += TITLE
+				continue
+			}
+			draw_keys(x, y + 3, row[0])
+			text({x + 158, y, COLUMN - 158, ROW}, row[1], theme.text, .Small)
+			y += ROW
+		}
 	}
 	if primary_button({"shortcuts-close", 0}, {r.x + r.width - 140, r.y + r.height - 52, 120, 36}, "Close") { app.dialog = .None }
 }
