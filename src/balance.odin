@@ -26,7 +26,7 @@ open_balance :: proc() {
 	case app.monitor.mute:    note("Unmute first, or you cannot hear the noise."); return
 	}
 	balance = {}
-	app.dialog = .Balance
+	listening_test_open(.Balance)
 }
 
 // What plays while matching, instead of what the tone panel is set to.

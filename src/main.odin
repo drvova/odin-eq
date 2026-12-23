@@ -265,6 +265,7 @@ run_app :: proc(minimized: bool) {
 			start_audio()
 		}
 		block_update()
+		listening_test_update()
 		if app.message != "" && rl.GetTime() > app.message_until { set_string(&app.message, "") }
 
 		if app.dialog == .None { handle_dropped_files() }

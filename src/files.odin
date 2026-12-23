@@ -44,12 +44,11 @@ open_preset :: proc() {
 	if path := file_dialog(false, "Open preset", PRESET_FILTER, folder = preset_folder()); path != "" { load_preset(path) }
 }
 
-load_preset :: proc(path: string) {
+load_preset :: proc(path: string) -> (ok: bool) {
 	data, err := os.read_entire_file(path, context.temp_allocator)
 	if err != nil { warn("%s could not be read.", filepath.base(path)); return }
 	content, moved := string(data), 0
 	if is_pdf(path) {
-		ok: bool
 		content, moved, ok = dsp.pdf_preset(data)
 		if !ok { warn("%s is not an EQ sheet by oratory1990.", filepath.base(path)); return }
 	}
@@ -58,7 +57,7 @@ load_preset :: proc(path: string) {
 	state.auto_preamp = is_pdf(path) && !strings.contains(content, "Preamp:")
 	// Saving over a file that was not read completely would lose the rest of it.
 	complete := skipped == 0 && moved == 0 && strings.equal_fold(filepath.ext(path), ".txt")
-	open_state(state, preset_label(path), path if complete else "", filepath.base(path), skipped, moved)
+	return open_state(state, preset_label(path), path if complete else "", filepath.base(path), skipped, moved)
 }
 
 // A preset that is not in a file, so that Save asks for one.

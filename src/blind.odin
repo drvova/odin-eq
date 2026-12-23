@@ -4,6 +4,8 @@ import "core:fmt"
 import "core:math"
 import "core:math/rand"
 
+import "dsp"
+
 // Whether the difference between A and B can be heard at all: X is one of them, and the user says
 // which. The number of rounds is fixed and the score hidden until the end, because stopping after
 // a lucky streak would prove nothing.
@@ -16,6 +18,26 @@ blind: struct {
 	choice:  int, // what plays: 0 for A, 1 for B, 2 for X
 	round:   int,
 	right:   int,
+}
+
+// What a listening test began with. Hot keys, the phone or an app that closes can still change it,
+// and then the answers so far belong to another sound.
+@(private="file")
+tested: struct { eq: dsp.State, slot: int, bypass: bool }
+
+listening_test_open :: proc(dialog: Dialog) {
+	tested = {app.eq, app.slot, app.bypass}
+	app.dialog = dialog
+}
+
+listening_test_update :: proc() {
+	if app.dialog != .Blind && app.dialog != .Balance { return }
+	switch {
+	case !app.engine.running: warn("The test ended, because EQ stopped.")
+	case app.slot != tested.slot || app.eq != tested.eq || app.bypass != tested.bypass: warn("The test ended, because the EQ or the output changed.")
+	case: return
+	}
+	app.dialog = .None
 }
 
 // Whether the reference plays instead of the present EQ.
@@ -35,7 +57,7 @@ open_blind :: proc() {
 	if app.compare.only_change { set_reference({auto_preamp = true}, "") }
 	// A louder sound seems better, so an unequal level would give it away.
 	app.compare.enabled, app.compare.match = true, true
-	app.dialog = .Blind
+	listening_test_open(.Blind)
 	restart()
 }
 
