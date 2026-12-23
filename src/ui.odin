@@ -760,6 +760,7 @@ handle :: proc(at: f32, r: rl.Rectangle, tint: rl.Color, id: Id, hot: bool) {
 	cast_shadow(cap, 3.5, 2, 6, theme.shadow)
 	raised(cap, lit(theme.cap, warm), 3.5, ui.active == id)
 	rounded({x - 1, cap.y + 4, 2, cap.height - 8}, tint, 1)
+	for side in ([2]f32{-4, 3}) { rl.DrawRectangleRec({snap(x + side), cap.y + 7, 1, cap.height - 14}, fade(theme.text, 0.3)) } // ridges to hold it by
 }
 
 rule :: proc(x, y0, y1: f32) { rl.DrawRectangleRec({snap(x), y0, 1, y1 - y0}, theme.border) }
