@@ -58,12 +58,12 @@ load_preset :: proc(path: string) {
 		warn("%s contains no supported EQ filters.", filepath.base(path))
 		return
 	}
+	commit_history(now = true)
 	app.eq = state
 	select_band(-1)
-	name := filepath.base(path)
-	// Drop the suffix for display, keep it in the file name.
-	if strings.equal_fold(filepath.ext(name), ".txt") || is_pdf(name) { name = name[:len(name) - 4] }
-	set_string(&app.preset_name, name)
+	// Saving over a file that was not read completely would lose the rest of it.
+	complete := skipped == 0 && moved == 0 && strings.equal_fold(filepath.ext(path), ".txt")
+	use_preset(preset_label(path), path if complete else "", state)
 	if moved > 0 {
 		warn("Opened %s. %d band(s) below 20 Hz were moved to 20 Hz, the lowest EQ offers.", filepath.base(path), moved)
 	} else if skipped > 0 {
@@ -82,21 +82,49 @@ exported_ahr_db :: proc() -> f64 {
 	return 0 if app.export_without_headroom else audio.engine_headroom_db(app.engine)
 }
 
+// Saves to the file the preset came from, or asks for one.
 save_preset :: proc() {
-	path := file_dialog(true, "Save preset", SAVE_FILTER, folder = preset_folder())
-	if path == "" { return }
+	if path := app.presets[app.preset].path; path != "" { write_preset(path) } else { save_preset_as() }
+}
+
+save_preset_as :: proc() {
+	if path := file_dialog(true, "Save preset", SAVE_FILTER, folder = preset_folder()); path != "" { write_preset(path) }
+}
+
+@(private="file")
+write_preset :: proc(path: string) {
 	// `eq.preamp` is the last manual value; `preamp_db` is what Auto applies now.
 	preamp := app.eq.preamp if app.export_without_headroom else app.preamp_db + exported_ahr_db()
 	content := dsp.preset_format(&app.eq, preamp, context.temp_allocator)
 	if os.write_entire_file(path, content) != nil { warn("%s could not be saved.", filepath.base(path)); return }
-	name := filepath.base(path)
-	if strings.has_suffix(name, ".txt") || strings.has_suffix(name, ".TXT") {
-		name = name[:len(name) - 4]
-	}
-	set_string(&app.preset_name, name)
+	before := app.preset
+	use_preset(preset_label(path), path, app.eq)
+	// Earlier steps now belong to this file too. Otherwise undo followed by Save would
+	// write to the file the preset was first opened from.
+	for i := app.cursor; i >= 0 && app.history[i].preset == before; i -= 1 { app.history[i].preset = app.preset }
 	library_refresh()
 	note("Saved %s", filepath.base(path))
 }
+
+// Drops the suffix for display.
+@(private="file")
+preset_label :: proc(path: string) -> string {
+	name := filepath.base(path)
+	return name[:len(name) - 4] if strings.equal_fold(filepath.ext(name), ".txt") || is_pdf(name) else name
+}
+
+@(private="file")
+use_preset :: proc(name, path: string, saved: dsp.State) {
+	if path != "" {
+		for &p, i in app.presets {
+			if strings.equal_fold(p.path, path) { p.saved, app.preset = saved, i; return }
+		}
+	}
+	append(&app.presets, Preset{strings.clone(name), strings.clone(path), saved})
+	app.preset = len(app.presets) - 1
+}
+
+preset_changed :: proc() -> bool { return app.preset > 0 && app.eq != app.presets[app.preset].saved }
 
 open_measurement :: proc() {
 	if path := file_dialog(false, "Open measurement", CURVE_FILTER); path != "" { load_measurement(path) }
@@ -331,6 +359,8 @@ Session :: struct {
 	route_back:     string,
 	preset_dir:     string,
 	preset_name:    string,
+	preset_path:    string,
+	preset_changed: bool,
 	measurement:    string, // this and the following are paths
 	right:          string,
 	target:         string,
@@ -413,7 +443,9 @@ session_save :: proc(only_changes := false) {
 		route       = app.route,
 		route_back  = app.route_back,
 		preset_dir  = app.preset_dir,
-		preset_name = app.preset_name,
+		preset_name = app.presets[app.preset].name,
+		preset_path = app.presets[app.preset].path,
+		preset_changed = preset_changed(),
 		measurement = app.measurement_path,
 		right       = app.right_path,
 		target      = app.target_path,
@@ -493,7 +525,7 @@ session_load :: proc() -> (resume: bool) {
 	} else if !app.message_is_warning {
 		set_string(&app.message, "")
 	}
-	set_string(&app.preset_name, session.preset_name)
+	if session.preset_name != "" { use_preset(session.preset_name, session.preset_path, {} if session.preset_changed else app.eq) }
 	app.hidden = session.hidden // loading a curve shows it
 	app.graph.card_moved, app.graph.card_at = session.card_moved, session.card_at
 	return session.running

@@ -217,6 +217,7 @@ draw_shortcuts_dialog :: proc(w, h: f32) {
 		{"Ctrl+A, Esc", "Select all, select none"},
 		{"Ctrl+Z, Ctrl+Y", "Undo, redo"},
 		{"Ctrl+O, Ctrl+S", "Open, save"},
+		{"Ctrl+Shift+S", "Save as"},
 		{"Space", "Bypass"},
 		{"B", "Compare"},
 		{"M", "Mute"},

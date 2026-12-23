@@ -49,7 +49,7 @@ meanwhile, EQ leaves it alone until you turn EQ off and on again.
 | Compare with a reference | **A/B**; choose the reference beside it |
 | Set a knob or slider | Drag; Shift is finer |
 | Undo, redo | Ctrl+Z, Ctrl+Y |
-| Open, save | Ctrl+O, Ctrl+S, or drop a file on the window (.pdf loads an EQ sheet, .wav a convolution) |
+| Open, save, save as | Ctrl+O, Ctrl+S, Ctrl+Shift+S, or drop a file on the window (.pdf loads an EQ sheet, .wav a convolution) |
 
 ## Processing
 
@@ -117,6 +117,10 @@ bands in one file. Tilt and contrast are written as shelf filters, so other apps
 them too. Settings decides whether the preamp includes what Auto and AHR currently apply.
 
 EQ sheets by oratory1990 open directly as PDF. Bands below 20 Hz are moved to 20 Hz.
+
+Save writes to the file the preset came from; a dot on the Save icon means unsaved changes.
+It asks for a new file when the original is a PDF or has lines EQ could not read, so nothing
+in it is lost.
 
 The preset menu lists the presets in one folder. *Preset folder* changes it; a folder in
 OneDrive or Dropbox shares your presets between computers.

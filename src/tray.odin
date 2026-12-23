@@ -112,7 +112,7 @@ tray_menu :: proc(window: win.HWND) {
 	outputs := win.CreatePopupMenu()
 	for d, i in app.engine.devices { item(outputs, OUTPUT_BASE + i, d.name, d.name == app.output) }
 	presets := win.CreatePopupMenu()
-	for name, i in app.library { item(presets, PRESET_BASE + i, name, name == app.preset_name) }
+	for name, i in app.library { item(presets, PRESET_BASE + i, name, name == app.presets[app.preset].name) }
 	menu := win.CreatePopupMenu()
 	defer win.DestroyMenu(menu) // and its submenus
 	item(menu, int(Tray_Command.Show), "Show EQ")

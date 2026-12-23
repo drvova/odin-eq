@@ -66,23 +66,27 @@ top_bar :: proc(r: rl.Rectangle) {
 	divider(&x, mid)
 	draw_response_thumbnail({x, mid - 9, 46, 18})
 	x += 50
-	@(static, rodata) preset_actions := []string{"Open preset…", "Save preset as…", "Save as WAV…", "Start over", "Preset folder…"}
+	@(static, rodata) preset_actions := []string{"Open preset…", "Save preset", "Save preset as…", "Save as WAV…", "Start over", "Preset folder…"}
 	preset_items := make([dynamic]string, context.temp_allocator)
 	append(&preset_items, ..preset_actions)
 	append(&preset_items, ..app.library[:])
-	choice, opened := dropdown({"preset", 0}, {x, y, field, h}, app.preset_name if app.preset_name != "" else "No preset", preset_items[:])
+	preset, changed := app.presets[app.preset], preset_changed()
+	label := preset.name if preset.name != "" else "No preset"
+	choice, opened := dropdown({"preset", 0}, {x, y, field, h}, label, preset_items[:])
 	if opened { library_refresh() }
 	switch choice {
 	case -1:
 	case 0: open_preset()
 	case 1: save_preset()
-	case 2: save_precise_wav()
-	case 3: reset_eq()
-	case 4: choose_preset_folder()
+	case 2: save_preset_as()
+	case 3: save_precise_wav()
+	case 4: reset_eq()
+	case 5: choose_preset_folder()
 	case:    library_load(choice - len(preset_actions))
 	}
 	x += field
-	if icon_button({"save", 0}, {x, mid - 14, 28, 28}, .Save, "Save preset (Ctrl+S)", theme.accent) { save_preset() }
+	if icon_button({"save", 0}, {x, mid - 14, 28, 28}, .Save, "Save the changes (Ctrl+S)" if changed && preset.path != "" else "Save preset (Ctrl+S)", theme.accent if changed || preset.name == "" else theme.muted) { save_preset() }
+	if changed { rl.DrawCircleV({x + 25, mid - 10}, 3, theme.accent) }
 	x += 36
 
 	divider(&x, mid)
@@ -399,6 +403,11 @@ band_list :: proc(r: rl.Rectangle) {
 
 	overflow := max(0, f32(app.eq.count) * BAND_ROW - list.height)
 	if hovered(list) { app.list_scroll -= rl.GetMouseWheelMove() * BAND_ROW }
+	if app.selected != app.list_selected {
+		app.list_selected = app.selected
+		top := f32(app.selected) * BAND_ROW
+		if app.selected >= 0 { app.list_scroll = clamp(app.list_scroll, top + BAND_ROW - list.height, top) }
+	}
 	app.list_scroll = clamp(app.list_scroll, 0, overflow)
 
 	rl.BeginScissorMode(i32(list.x), i32(list.y), i32(list.width), i32(list.height))

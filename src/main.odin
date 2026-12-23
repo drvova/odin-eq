@@ -23,6 +23,13 @@ Filter :: struct {
 Edit :: struct {
 	eq:     dsp.State,
 	filter: int, // as app.filter
+	preset: int, // as app.preset
+}
+
+Preset :: struct {
+	name:  string, // owned
+	path:  string, // owned; where Save writes, "" when it has to ask
+	saved: dsp.State, // as in the file
 }
 
 // Another headphone shown on the graph for comparison.
@@ -75,7 +82,9 @@ App :: struct {
 	route_to:        string, // owned; the Windows output EQ set last
 	preset_dir:      string, // owned; "" for the default folder
 	library:         [dynamic]string, // owned names of the presets in that folder
-	preset_name:     string, // owned; display only
+	presets:         [dynamic]Preset, // kept until exit, because undo can return to any of them; the first means none
+	preset:          int, // index of the one in use
+	list_selected:   int, // the selected band the list last scrolled to
 	marks:           [2]f64, // tone frequencies marking a peak or dip; 0 when unset
 	filters:         [dynamic]Filter, // kept until exit, because undo can return to any of them
 	filter:          int, // in use: 1 for filters[0] and so on, 0 for none
@@ -164,6 +173,7 @@ main :: proc() {
 	app.compare.reference.auto_preamp = true
 	app.tone = {freq = 1000, level_db = -30}
 	app.output_config.factor = 1
+	append(&app.presets, Preset{})
 	// Before miniaudio, which would otherwise choose the mode in which file dialogs hang.
 	if win.CoInitializeEx(nil, .APARTMENTTHREADED) < 0 { warn("File dialogs may not open.") }
 	app.engine = new(audio.Engine)
@@ -173,7 +183,7 @@ main :: proc() {
 	resume := session_load()
 	set_theme(app.light)
 	query_capabilities()
-	append(&app.history, Edit{app.eq, app.filter})
+	append(&app.history, Edit{app.eq, app.filter, app.preset})
 	compile()
 	route_init()
 	if resume { start_audio() } else { route_restore() }
@@ -274,7 +284,7 @@ shortcuts :: proc() {
 		case rl.IsKeyPressed(.Z): if shift { redo() } else { undo() }
 		case rl.IsKeyPressed(.Y): redo()
 		case rl.IsKeyPressed(.O): open_preset()
-		case rl.IsKeyPressed(.S): save_preset()
+		case rl.IsKeyPressed(.S): if shift { save_preset_as() } else { save_preset() }
 		case rl.IsKeyPressed(.A): select_all()
 		}
 		return
@@ -337,7 +347,6 @@ add_band :: proc(freq, gain: f64, q := 1.0, channel := dsp.Channel(999)) {
 	index, ok := dsp.band_add(&app.eq, {type = .Peak, channel = ch, enabled = true, freq = freq, gain = gain, q = q})
 	if !ok { warn("The limit of %d bands is reached.", dsp.MAX_BANDS); return }
 	select_band(index)
-	app.list_scroll = max(0, f32(app.eq.count) * BAND_ROW - 120)
 }
 
 remove_band :: proc(index: int) {
@@ -397,10 +406,11 @@ set_reference :: proc(state: dsp.State, name: string) {
 }
 
 reset_eq :: proc() {
+	commit_history(now = true)
 	app.eq = {auto_preamp = true}
 	if app.precise { unload_impulse() }
 	select_band(-1)
-	set_string(&app.preset_name, "")
+	app.preset = 0
 }
 
 toggle_tone_panel :: proc() { app.tone_open = !app.tone_open }
@@ -413,11 +423,12 @@ settle :: proc() { app.settle_until = rl.GetTime() + 0.6 }
 
 commit_history :: proc(now := false) {
 	last := &app.history[app.cursor]
+	if app.eq == last.eq { last.preset = app.preset }
 	if !now && rl.GetTime() < app.settle_until { return }
 	if rl.IsMouseButtonDown(.LEFT) || (app.filter == last.filter && app.eq == last.eq) { return }
 	LIMIT :: 200
 	resize(&app.history, app.cursor + 1)
-	append(&app.history, Edit{app.eq, app.filter})
+	append(&app.history, Edit{app.eq, app.filter, app.preset})
 	if len(app.history) > LIMIT { ordered_remove(&app.history, 0) }
 	app.cursor = len(app.history) - 1
 }
@@ -434,7 +445,7 @@ step_history :: proc(step: int) {
 	app.eq = app.history[next].eq
 	if filter := app.history[next].filter; filter != app.filter { select_filter(filter) }
 	select_band(-1)
-	set_string(&app.preset_name, "")
+	app.preset = app.history[next].preset
 }
 
 // ---- Audio ----
