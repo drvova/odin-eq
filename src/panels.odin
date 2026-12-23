@@ -889,7 +889,7 @@ status_bar :: proc(r: rl.Rectangle) {
 	sunken({right - METERS + 18, mid - 11, 222, 22}, 5)
 	draw_led_meter({right - METERS + 24, mid - 7, 210, 4}, app.meter_in, app.peak_in.level, false)
 	draw_led_meter({right - METERS + 24, mid - 1, 210, 8}, app.meter_out, app.peak_out.level, clipped)
-	peak := 20 * math.log10(f64(max(app.meter_out, 1e-6)))
+	peak := 20 * math.log10(f64(max(app.peak_out.level, 1e-6))) // the held one: the live level changes too fast to read
 	if clipped {
 		badge := rl.Rectangle{right - 42, mid - 9, 42, 18}
 		rounded(badge, theme.danger, 5)
@@ -897,7 +897,7 @@ status_bar :: proc(r: rl.Rectangle) {
 	} else {
 		text({right - 58, r.y, 58, r.height}, format_number(peak, .Decibels) if peak > -60 else "– dB", theme.text, .Small, .Right)
 	}
-	if hovered({right - METERS, r.y, METERS, r.height}) { tooltip("Peak level: input above, output below. The mark stays at the latest peak for a moment.") }
+	if hovered({right - METERS, r.y, METERS, r.height}) { tooltip("Peak level: input above, output below. The mark and the number stay at the latest peak for a moment.") }
 
 	needs_routing := e.running && !source_is_default()
 	message, color := engine_status()
