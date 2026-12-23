@@ -252,14 +252,51 @@ icon :: proc(centre: rl.Vector2, i: Icon, color: rl.Color, size: f32 = ICON_PX) 
 	rl.DrawTextCodepoint(ui.icons, rune(i), position, size, color)
 }
 
-rounded :: proc(r: rl.Rectangle, color: rl.Color, radius: f32 = 6) {
-	rl.DrawRectangleRounded(r, clamp(2 * radius / min(r.width, r.height), 0, 1), 8, color)
+// Edges on whole screen pixels, so that a fill and its border meet exactly at any scaling.
+@(private="file")
+on_pixels :: proc(r: rl.Rectangle) -> rl.Rectangle {
+	x, y := snap(r.x), snap(r.y)
+	return {x, y, snap(r.x + r.width) - x, snap(r.y + r.height) - y}
 }
 
+rounded :: proc(r: rl.Rectangle, color: rl.Color, radius: f32 = 6) {
+	area := on_pixels(r)
+	rl.DrawRectangleRounded(area, clamp(2 * radius / min(area.width, area.height), 0, 1), 8, color)
+}
+
+End :: enum { Left, Right }
+BOTH_ENDS :: bit_set[End]{.Left, .Right}
+
+// Rounds only the corners at the given ends, for a cell that fills part of a rounded frame.
+rounded_ends :: proc(r: rl.Rectangle, color: rl.Color, radius: f32, ends: bit_set[End]) {
+	if ends == BOTH_ENDS { rounded(r, color, radius); return }
+	area := on_pixels(r)
+	left, right := radius if .Left in ends else 0, radius if .Right in ends else 0
+	rl.DrawRectangleRec({area.x + left, area.y, area.width - left - right, area.height}, color)
+	side :: proc(x, y, h, radius: f32, color: rl.Color, centre_x, from: f32) {
+		rl.DrawRectangleRec({x, y + radius, radius, h - 2 * radius}, color)
+		upper := from if from == 180 else 270
+		lower := f32(90) if from == 180 else 0
+		rl.DrawCircleSector({centre_x, y + radius}, radius, upper, upper + 90, 8, color)
+		rl.DrawCircleSector({centre_x, y + h - radius}, radius, lower, lower + 90, 8, color)
+	}
+	if left > 0 { side(area.x, area.y, area.height, radius, color, area.x + radius, 180) }
+	if right > 0 { side(area.x + area.width - radius, area.y, area.height, radius, color, area.x + area.width - radius, 0) }
+}
+
+// A border inside the edge of a fill with the same radius. raylib's own rounded lines
+// leave a pixel of the fill outside them.
 outline :: proc(r: rl.Rectangle, color: rl.Color, radius: f32 = 6, thickness: f32 = 1) {
-	inner := inset(r, thickness, thickness) // raylib draws the line outside the rectangle
-	within := max(radius - thickness, 0) // so the outer edge follows a fill of the same radius
-	rl.DrawRectangleRoundedLinesEx(inner, clamp(2 * within / min(inner.width, inner.height), 0, 1), 8, thickness, color)
+	area := on_pixels(r)
+	t := max(snap(thickness), 1 / ui.font_scale)
+	curve := min(radius, area.width / 2, area.height / 2)
+	right, bottom := area.x + area.width, area.y + area.height
+	rl.DrawRectangleRec({area.x + curve, area.y, area.width - 2 * curve, t}, color)
+	rl.DrawRectangleRec({area.x + curve, bottom - t, area.width - 2 * curve, t}, color)
+	rl.DrawRectangleRec({area.x, area.y + curve, t, area.height - 2 * curve}, color)
+	rl.DrawRectangleRec({right - t, area.y + curve, t, area.height - 2 * curve}, color)
+	corners := [4]rl.Vector2{{right - curve, bottom - curve}, {area.x + curve, bottom - curve}, {area.x + curve, area.y + curve}, {right - curve, area.y + curve}}
+	for centre, i in corners { rl.DrawRing(centre, max(curve - t, 0), curve, f32(i) * 90, f32(i + 1) * 90, 8, color) }
 }
 
 rule :: proc(x, y0, y1: f32) { rl.DrawRectangleRec({snap(x), y0, 1, y1 - y0}, theme.border) }
@@ -294,11 +331,11 @@ clicked :: proc(id: Id, r: rl.Rectangle) -> bool {
 }
 
 // The background of a borderless control under the pointer, stronger while pressed. Drawn
-// before the control's content; inside a container, `radius` is the container's minus the gap.
-highlight :: proc(id: Id, r: rl.Rectangle, radius: f32 = 6) -> (hot: bool) {
+// before the control's content.
+highlight :: proc(id: Id, r: rl.Rectangle, radius: f32 = 6, ends := BOTH_ENDS) -> (hot: bool) {
 	down := ui.active == id
 	hot = hovered(r) || down
-	if hot { rounded(r, fade(theme.muted, 0.22 if down else 0.12), radius) }
+	if hot { rounded_ends(r, fade(theme.muted, 0.22 if down else 0.12), radius, ends) }
 	return
 }
 
@@ -407,32 +444,42 @@ checkbox :: proc(id: Id, r: rl.Rectangle, value: ^bool, label, tip: string) -> b
 
 // ---- Segmented switch ----
 
-// Containers round their corners by 8 and leave 3 around the cells, so both curves share a centre.
+FRAME_RADIUS :: 8
 
-segment :: proc(id: Id, cell: rl.Rectangle, on: bool, tint: rl.Color) -> (pressed, hot: bool) {
+// Cell `i` of `count` in a frame. Cells fill the frame, so their highlight reaches its border
+// and, at both ends, follows its curve.
+frame_ends :: proc(i, count: int) -> (ends: bit_set[End]) {
+	if i == 0 { ends += {.Left} }
+	if i == count - 1 { ends += {.Right} }
+	return
+}
+
+segment :: proc(id: Id, cell: rl.Rectangle, on: bool, tint: rl.Color, radius: f32 = 6, ends := BOTH_ENDS) -> (pressed, hot: bool) {
 	hot = hovered(cell) || ui.active == id
 	pressed = clicked(id, cell)
-	if on { rounded(cell, fade(tint, 0.24 if hot else 0.16), 5) } else { highlight(id, cell, 5) }
+	if on { rounded_ends(cell, fade(tint, 0.24 if hot else 0.16), radius, ends) } else { highlight(id, cell, radius, ends) }
 	return
 }
 
 segmented :: proc(id: Id, r: rl.Rectangle, selected: ^int, labels: []string, tint := rl.Color{}, enabled := true) -> (changed: bool) {
 	color := tint if (tint != {}) else theme.accent
-	rounded(r, theme.well, 8)
-	outline(r, theme.border, 8)
+	rounded(r, theme.well, FRAME_RADIUS)
 	total: f32
 	for label in labels { total += text_width(label) }
-	pad := (r.width - 6 - total) / f32(len(labels))
-	x := r.x + 3
+	pad := (r.width - total) / f32(len(labels))
+	left, end := r.x, r.x
 	for label, i in labels {
-		cell := rl.Rectangle{x, r.y + 3, text_width(label) + pad, r.height - 6}
-		x += cell.width
+		end += text_width(label) + pad
+		right := r.x + r.width if i == len(labels) - 1 else snap(end)
+		cell := rl.Rectangle{left, r.y, right - left, r.height}
+		left = right
 		on := i == selected^
 		if !enabled { text(cell, label, fade(theme.faint, 0.6), .Body, .Center); continue }
-		pressed, hot := segment({id.name, id.index * 10 + i}, cell, on, color)
+		pressed, hot := segment({id.name, id.index * 10 + i}, cell, on, color, FRAME_RADIUS, frame_ends(i, len(labels)))
 		if pressed && !on { selected^ = i; changed = true }
 		text(cell, label, color if on else (theme.text if hot else theme.muted), .Body, .Center)
 	}
+	outline(r, theme.border, FRAME_RADIUS) // over the highlight's edge
 	return
 }
 
@@ -472,7 +519,7 @@ wedge :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, tint: rl.Color)
 		h := 3 + (r.height - 3) * x / r.width
 		rl.DrawRectangleRec({r.x + x, r.y + r.height - h, 1.6, h}, tint if x <= t * r.width else theme.border)
 	}
-	thumb := rl.Rectangle{r.x + t * r.width - 3, r.y - 2, 7, r.height + 4}
+	thumb := rl.Rectangle{snap(r.x + t * r.width - 3), r.y - 2, 7, r.height + 4}
 	rounded(thumb, theme.dock, 2)
 	outline(thumb, theme.text, 2, 1.6)
 	return changed
@@ -489,7 +536,7 @@ ruler :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, tint: rl.Color,
 		h := f32(10) if i % 12 == 0 else (6 if i % 6 == 0 else 4)
 		rl.DrawRectangleRec({r.x + r.width * f32(i) / STEPS, mid - h / 2, 1, h}, color)
 	}
-	x := r.x + r.width * f32(clamp((value^ - lo) / (hi - lo), 0, 1))
+	x := snap(r.x + r.width * f32(clamp((value^ - lo) / (hi - lo), 0, 1)))
 	flag := tint if enabled else theme.muted
 	rl.DrawRectangleRec({x - 1, r.y, 2, r.height}, flag)
 	rounded({x - 4, r.y - 1, 8, 6}, flag, 1.5)
