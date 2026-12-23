@@ -30,7 +30,7 @@ draw_engine_dialog :: proc(w, h: f32) {
 	} else {
 		message, color := engine_status()
 		line(r, &y, message, color)
-		line(r, &y, "Restart the engine if a device is stuck or silent.", theme.muted)
+		line(r, &y, "EQ starts by itself once the device is back." if app.block.waiting else "Restart the engine if a device is stuck or silent.", theme.muted)
 	}
 	y = r.y + r.height - 52
 	if button({"engine-restart", 0}, {r.x + 20, y, 150, 36}, "Restart engine") {

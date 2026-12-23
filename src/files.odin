@@ -388,10 +388,15 @@ session_load :: proc() -> (resume: bool) {
 	if app.monitor.feed_db == 0 { app.monitor.feed_db = -9.5 }
 	if session.channel >= 0 && session.channel < len(dsp.Channel) { app.channel = dsp.Channel(session.channel) }
 	app.export_without_headroom = session.export_without_headroom
-	if session.impulse != "" && load_impulse(session.impulse) && session.precise {
-		app.precise = true
-		saved.precise = true
-		set_string(&app.impulse_path, "")
+	if session.impulse != "" {
+		loaded := load_impulse(session.impulse)
+		if loaded && session.precise {
+			app.precise = true
+			saved.precise = true
+			set_string(&app.impulse_path, "")
+		} else if !loaded && !session.precise {
+			set_string(&app.impulse_path, session.impulse) // perhaps on a drive that is not connected now
+		}
 	}
 	return session.running
 }

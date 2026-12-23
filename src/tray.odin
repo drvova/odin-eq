@@ -139,18 +139,19 @@ tray_icon :: proc() -> win.HICON {
 	return win.CreateIcon(nil, SIZE, SIZE, 1, 32, (^win.BYTE)(&mask[0]), (^win.BYTE)(&pixels[0][0]))
 }
 
-// ---- Input held by another app ----
+// ---- Devices that are held by another app or missing ----
 
 // Another app can take the captured device exclusively. While it plays, a cable still
 // delivers its audio; once it pauses, every other app is locked out until it lets go.
 Input_Block :: struct {
 	active:     bool,
-	waiting:    bool, // audio could not start; retry once the device is free
+	waiting:    bool, // audio could not start; retry until the device is free or back
+	recover_until: f64, // after losing a device, any failure to start is retried until then
 	holder:     string, // owned; "" when unknown
 	next_check: f64,
 }
 
-// Whether audio runs or will by itself as soon as the input is free.
+// Whether audio runs or will by itself as soon as its devices are available.
 audio_wanted :: proc() -> bool { return app.engine.running || app.block.waiting }
 
 block_clear :: proc() {
@@ -158,8 +159,17 @@ block_clear :: proc() {
 	app.block = {}
 }
 
+// The chosen device that is not connected, or "".
+missing_device :: proc() -> string {
+	for name in ([]string{app.output, app.source}) {
+		if _, ok := audio.engine_find_device(app.engine, name); !ok { return name }
+	}
+	return ""
+}
+
 // Checks now whether another app holds the input, and remembers who.
 block_detect :: proc() -> bool {
+	app.block.active = false
 	device, ok := audio.engine_find_device(app.engine, app.source)
 	if !ok || !audio.device_held(device) { return false }
 	app.block.active = true
@@ -175,12 +185,23 @@ block_update :: proc() {
 	}
 	if !audio_wanted() || rl.GetTime() < app.block.next_check { return }
 	app.block.next_check = rl.GetTime() + INTERVAL
+	if !app.block.waiting {
+		if !block_detect() { block_clear() }
+		return
+	}
+	audio.engine_refresh_devices(app.engine)
+	if missing_device() != "" { app.block.active = false; return }
 	if block_detect() { return }
-	if app.block.waiting { start_audio() } else { block_clear() }
+	start_audio()
+	if app.engine.running { query_capabilities() }
 }
 
 block_holder :: proc() -> string {
 	return app.block.holder if app.block.holder != "" else "another app"
 }
 
-block_status :: proc() -> string { return fmt.tprintf("Input blocked by %s", block_holder()) }
+block_status :: proc() -> string {
+	if app.block.active { return fmt.tprintf("Input blocked by %s", block_holder()) }
+	if name := missing_device(); name != "" { return fmt.tprintf("Waiting for %s to be connected", name) }
+	return "Reconnecting audio…"
+}

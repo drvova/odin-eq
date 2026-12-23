@@ -111,7 +111,7 @@ top_bar :: proc(r: rl.Rectangle) {
 	if icon_button({"settings", 0}, {x, mid - 14, 28, 28}, .Settings, "Settings") { app.dialog = .Settings }
 	x -= 34
 	running := audio_wanted()
-	if icon_button({"power", 0}, {x, mid - 14, 28, 28}, .Power, "Stop" if running else "Start", theme.warn if app.block.active else (theme.good if running else theme.muted)) {
+	if icon_button({"power", 0}, {x, mid - 14, 28, 28}, .Power, "Stop" if running else "Start", theme.warn if app.block.active || app.block.waiting else (theme.good if running else theme.muted)) {
 		if running { stop_audio() } else { start_audio() }
 	}
 	x -= 34
@@ -811,7 +811,7 @@ status_bar :: proc(r: rl.Rectangle) {
 
 	needs_routing := e.running && !source_is_default()
 	message, color := engine_status()
-	light := theme.warn if app.block.active || needs_routing else (theme.good if e.running else theme.faint)
+	light := theme.warn if app.block.active || app.block.waiting || needs_routing else (theme.good if e.running else theme.faint)
 	rl.DrawCircleV({r.x + 27, mid}, 5.5, fade(light, 0.18))
 	rl.DrawCircleV({r.x + 27, mid}, 3, light)
 
@@ -846,7 +846,7 @@ status_bar :: proc(r: rl.Rectangle) {
 
 engine_status :: proc() -> (string, rl.Color) {
 	switch {
-	case app.block.active:
+	case app.block.active, app.block.waiting:
 		return block_status(), theme.warn
 	case !app.engine.running:
 		return "Stopped. Capture an unused device, play to your headphones, then press the power button.", theme.muted

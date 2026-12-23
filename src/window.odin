@@ -7,6 +7,8 @@ import rl "vendor:raylib"
 // The top bar replaces the system title bar. The window keeps its native styles,
 // so snapping, shadows and the maximise animation still come from Windows.
 
+WINDOW_TITLE :: "Odin EQ"
+
 @(private="file") original_proc: win.WNDPROC
 @(private="file") last_bar_press: f64
 
@@ -88,3 +90,16 @@ window_minimize :: proc() { win.ShowWindow(handle(), win.SW_MINIMIZE) }
 
 // Goes through the system, so that anything listening for a close still sees it.
 window_close :: proc() { win.PostMessageW(handle(), win.WM_CLOSE, 0, 0) }
+
+// Two copies would process the sound twice and overwrite each other's settings. Returns
+// true if one is running already, after bringing its window to the front.
+show_running_instance :: proc() -> bool {
+	// Exists for as long as a copy runs; Windows closes the handle with the process.
+	marker := win.CreateEventW(nil, true, false, win.L("Local\\OdinEQ.Running"))
+	if marker == nil || win.GetLastError() != win.ERROR_ALREADY_EXISTS { return false }
+	if window := win.FindWindowW(nil, WINDOW_TITLE); window != nil {
+		if win.IsIconic(window) { win.ShowWindow(window, win.SW_RESTORE) }
+		win.SetForegroundWindow(window)
+	}
+	return true
+}

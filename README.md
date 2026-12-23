@@ -79,6 +79,9 @@ loud as possible; with both, AHR only catches what Auto cannot foresee. AHR also
 peaks that a DAC reconstructs between samples, so it can turn down very loud masters by
 a decibel or two even without any EQ.
 
+**If a device is unplugged**, or not connected yet when the app starts, EQ waits for it
+and starts by itself once it is there.
+
 **Your session** is saved within a few seconds of every change, in `%APPDATA%\OdinEQ`.
 
 **If another app blocks the input**: an app in exclusive mode locks every other app out

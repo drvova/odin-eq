@@ -110,6 +110,7 @@ app: App
 revision: int
 
 main :: proc() {
+	if show_running_instance() { return }
 	rl.SetTraceLogLevel(.WARNING)
 	// Opt the process into per-monitor DPI awareness so that WindowScaleDPI
 	// reports the real display scale instead of the system default. Combined
@@ -121,7 +122,7 @@ main :: proc() {
 		}
 	}
 	rl.SetConfigFlags({.WINDOW_RESIZABLE, .WINDOW_HIGHDPI, .MSAA_4X_HINT, .VSYNC_HINT})
-	rl.InitWindow(1400, 860, "Odin EQ")
+	rl.InitWindow(1400, 860, WINDOW_TITLE)
 	defer rl.CloseWindow()
 	window_init_frame()
 	rl.SetExitKey(.KEY_NULL)
@@ -161,11 +162,13 @@ main :: proc() {
 		was_focused = focused
 
 		if app.engine.running && !audio.engine_healthy(app.engine) {
-			// Usually a device moved to another sample rate: follow it.
+			// Usually a device moved to another sample rate: follow it. An unplugged one
+			// can still be listed for a moment, so a failure is not final yet.
+			RECOVERY_SECONDS :: 10
 			stop_audio()
 			refresh_devices()
+			app.block.recover_until = rl.GetTime() + RECOVERY_SECONDS
 			start_audio()
-			if !audio_wanted() { warn("Audio stopped because a device was disconnected or changed.") }
 		}
 		block_update()
 		if app.message != "" && rl.GetTime() > app.message_until { set_string(&app.message, "") }
@@ -402,7 +405,12 @@ program_level :: proc(p: ^dsp.Program) -> (db: f64) {
 start_audio :: proc() {
 	if app.source == "" || app.output == "" { warn("Choose a device to capture and a device to play to first."); return }
 	if error := audio.engine_start(app.engine, app.source, app.output, app.output_config, &app.impulse); error != "" {
-		if block_detect() { app.block.waiting = true } else { block_clear(); warn("%s", error) }
+		if block_detect() || missing_device() != "" || rl.GetTime() < app.block.recover_until {
+			app.block.waiting = true
+		} else {
+			block_clear()
+			warn("%s", error)
+		}
 		return
 	}
 	block_clear()
