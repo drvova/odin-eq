@@ -258,7 +258,8 @@ rounded :: proc(r: rl.Rectangle, color: rl.Color, radius: f32 = 6) {
 
 outline :: proc(r: rl.Rectangle, color: rl.Color, radius: f32 = 6, thickness: f32 = 1) {
 	inner := inset(r, thickness, thickness) // raylib draws the line outside the rectangle
-	rl.DrawRectangleRoundedLinesEx(inner, clamp(2 * radius / min(inner.width, inner.height), 0, 1), 8, thickness, color)
+	within := max(radius - thickness, 0) // so the outer edge follows a fill of the same radius
+	rl.DrawRectangleRoundedLinesEx(inner, clamp(2 * within / min(inner.width, inner.height), 0, 1), 8, thickness, color)
 }
 
 rule :: proc(x, y0, y1: f32) { rl.DrawRectangleRec({snap(x), y0, 1, y1 - y0}, theme.border) }
@@ -292,6 +293,35 @@ clicked :: proc(id: Id, r: rl.Rectangle) -> bool {
 	return ui.active == id && rl.IsMouseButtonReleased(.LEFT) && rl.CheckCollisionPointRec(rl.GetMousePosition(), r)
 }
 
+// The background of a borderless control under the pointer, stronger while pressed. Drawn
+// before the control's content; inside a container, `radius` is the container's minus the gap.
+highlight :: proc(id: Id, r: rl.Rectangle, radius: f32 = 6) -> (hot: bool) {
+	down := ui.active == id
+	hot = hovered(r) || down
+	if hot { rounded(r, fade(theme.muted, 0.22 if down else 0.12), radius) }
+	return
+}
+
+// Lightens or, while pressed, darkens a control that has its own fill.
+tint_fill :: proc(id: Id, r: rl.Rectangle, radius: f32) {
+	if ui.active == id { rounded(r, fade(rl.BLACK, 0.12), radius) } else if hovered(r) { rounded(r, fade(rl.WHITE, 0.14), radius) }
+}
+
+// A round button. Only the circle itself reacts, not the corners around it.
+round_button :: proc(id: Id, centre: rl.Vector2, radius: f32, fill: rl.Color, bordered: bool, tip: string) -> (pressed: bool) {
+	r := rl.Rectangle{centre.x - radius, centre.y - radius, 2 * radius, 2 * radius}
+	inside := rl.CheckCollisionPointCircle(rl.GetMousePosition(), centre, radius)
+	hot := (inside && hovered(r)) || ui.active == id
+	if inside || ui.active == id { pressed = clicked(id, r) && inside }
+	if hot { tooltip(tip) }
+	rl.DrawCircleV(centre, radius, fill)
+	if hot {
+		if bordered { rl.DrawCircleV(centre, radius, fade(theme.muted, 0.22 if ui.active == id else 0.12)) } else { tint_fill(id, r, radius) }
+	}
+	if bordered { rl.DrawRing(centre, radius - 1, radius, 0, 360, 48, theme.muted if hot else theme.border) }
+	return
+}
+
 // Shown next frame at the pointer; one widget wins.
 tooltip :: proc(s: string) { ui.tip = s; ui.tip_at = rl.GetMousePosition() }
 
@@ -314,6 +344,7 @@ button :: proc(id: Id, r: rl.Rectangle, label: string, on := false, tint := rl.C
 	color := tint if (tint != {}) else theme.accent
 	rounded(r, theme.field if hot else theme.well, 7)
 	if on { rounded(r, fade(color, 0.24 if hot else 0.16), 7) }
+	if ui.active == id { rounded(r, fade(rl.BLACK, 0.12), 7) }
 	outline(r, fade(color, 0.55) if on else theme.border, 7)
 	text_fitted(inset(r, 6, 0), label, color if on else theme.text, .Body, .Center)
 	return result
@@ -321,9 +352,9 @@ button :: proc(id: Id, r: rl.Rectangle, label: string, on := false, tint := rl.C
 
 // The single main action of a dialog.
 primary_button :: proc(id: Id, r: rl.Rectangle, label: string) -> bool {
-	hot := hovered(r) || ui.active == id
 	result := clicked(id, r)
-	rounded(r, fade(theme.accent_fill, 0.88 if hot else 1), 7)
+	rounded(r, theme.accent_fill, 7)
+	tint_fill(id, r, 7)
 	text(r, label, theme.accent_ink, .Body, .Center)
 	return result
 }
@@ -335,43 +366,53 @@ icon_button :: proc(id: Id, r: rl.Rectangle, i: Icon, tip := "", color := rl.Col
 	centre := rl.Vector2{r.x + r.width / 2, r.y + r.height / 2}
 	if !enabled { icon(centre, i, fade(theme.faint, 0.45), size); return false }
 	result := clicked(id, r)
-	if hot { rounded(r, fade(theme.muted, 0.12)) }
+	highlight(id, r)
 	tint := color if (color != {}) else (theme.text if hot else theme.muted)
 	icon(centre, i, tint, size)
 	return result
 }
 
 toggle :: proc(id: Id, r: rl.Rectangle, value: ^bool, label: string) -> bool {
+	hot := hovered(r) || ui.active == id
 	changed := clicked(id, r)
 	if changed { value^ = !value^ }
 	W, H :: 30, 16
 	track := rl.Rectangle{r.x + r.width - W, r.y + (r.height - H) / 2, W, H}
+	if hot { rounded(inset(track, -3, -3), fade(theme.accent if value^ else theme.muted, 0.25), H / 2 + 3) }
 	rounded(track, theme.accent_fill if value^ else theme.border, H / 2)
 	rl.DrawCircleV({track.x + (W - H / 2 if value^ else H / 2), track.y + H / 2}, 5.5, theme.accent_ink if value^ else theme.text)
 	text({r.x, r.y, r.width - W - 8, r.height}, label, theme.text)
 	return changed
 }
 
-checkbox :: proc(id: Id, r: rl.Rectangle, value: ^bool, label: string) -> bool {
+// Only the box and its label react, not the rest of `r`.
+checkbox :: proc(id: Id, r: rl.Rectangle, value: ^bool, label, tip: string) -> bool {
+	r := r
+	r.width = min(r.width, 19 + text_width(label))
+	hot := hovered(r) || ui.active == id
+	if hot { tooltip(tip) }
 	changed := clicked(id, r)
 	if changed { value^ = !value^ }
 	box := rl.Rectangle{r.x, r.y + (r.height - 13) / 2, 13, 13}
+	if hot { rounded(inset(box, -3, -3), fade(theme.accent if value^ else theme.muted, 0.25), 6) }
 	if value^ {
 		rounded(box, theme.accent_fill, 3)
 		icon({box.x + 6.5, box.y + 6.5}, .Check, theme.accent_ink, 11)
 	} else {
-		outline(box, theme.muted, 3, 1.2)
+		outline(box, theme.text if hot else theme.muted, 3, 1.2)
 	}
-	text({r.x + 19, r.y, r.width - 19, r.height}, label)
+	text({r.x + 19, r.y, r.width, r.height}, label)
 	return changed
 }
 
 // ---- Segmented switch ----
 
+// Containers round their corners by 8 and leave 3 around the cells, so both curves share a centre.
+
 segment :: proc(id: Id, cell: rl.Rectangle, on: bool, tint: rl.Color) -> (pressed, hot: bool) {
-	hot = hovered(cell)
+	hot = hovered(cell) || ui.active == id
 	pressed = clicked(id, cell)
-	if on { rounded(cell, fade(tint, 0.16), 5) } else if hot { rounded(cell, fade(theme.muted, 0.08), 5) }
+	if on { rounded(cell, fade(tint, 0.24 if hot else 0.16), 5) } else { highlight(id, cell, 5) }
 	return
 }
 
@@ -457,7 +498,7 @@ ruler :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, tint: rl.Color,
 
 // ---- Number field: drag to adjust, click to type ----
 
-Number_Format :: enum { Hertz, Decibels, Plain, Percent, Signed_DB, Octave_Slope }
+Number_Format :: enum { Hertz, Decibels, Plain, Percent, Count, Signed_DB, Octave_Slope }
 
 format_number :: proc(v: f64, format: Number_Format) -> string {
 	switch format {
@@ -473,6 +514,8 @@ format_number :: proc(v: f64, format: Number_Format) -> string {
 		return fmt.tprintf("%s%.2f dB", "+" if shown > 0 else "−", abs(shown))
 	case .Plain:
 		return fmt.tprintf("%.2f", v)
+	case .Count:
+		return fmt.tprintf("%.0f", v)
 	case .Percent:
 		return fmt.tprintf("%.0f %%", v)
 	case .Octave_Slope:
@@ -483,10 +526,14 @@ format_number :: proc(v: f64, format: Number_Format) -> string {
 	return ""
 }
 
+// Right-aligned numbers end NUMBER_PAD before the edge, clear of the rounded corner.
+NUMBER_PAD :: 6
+
 // `boxed` fields keep a background; the others show one under the pointer only.
 number_field :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, format: Number_Format, color := rl.Color{}, enabled := true, boxed := true, align := Align.Center) -> (changed: bool) {
+	inner := inset(r, NUMBER_PAD, 0) if align != .Center else r
 	if !enabled {
-		quantity(r, format_number(value^, format), theme.muted, align)
+		quantity(inner, format_number(value^, format), theme.muted, align)
 		return false
 	}
 	if ui.edit == id {
@@ -521,12 +568,12 @@ number_field :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, format: 
 			ui.edit = id
 			ui.edit_seen = true
 			ui.edit_fresh = true
-			initial := fmt.bprintf(ui.edit_buffer[:], "%.0f" if format == .Hertz else "%.2f", value^)
+			initial := fmt.bprintf(ui.edit_buffer[:], "%.0f" if format == .Hertz || format == .Count else "%.2f", value^)
 			ui.edit_len = len(initial)
 		}
 	}
-	if hot || ui.active == id { rounded(r, theme.field) } else if boxed { rounded(r, theme.well) }
-	quantity(r, format_number(value^, format), color, align)
+	if boxed { rounded(r, theme.field if hot || ui.active == id else theme.well) } else { highlight(id, r) }
+	quantity(inner, format_number(value^, format), color, align)
 	return
 }
 
@@ -540,7 +587,9 @@ knob :: proc(id: Id, centre: rl.Vector2, radius: f32, value: ^f64, lo, hi, origi
 		return math.ln(v / lo) / math.ln(hi / lo) if scale == .Logarithmic else (v - lo) / (hi - lo)
 	}
 	t := position(value^, lo, hi, scale)
-	if drag(id, {centre.x - radius - 4, centre.y - radius - 4, 2 * radius + 8, 2 * radius + 8}, &t, 0, 1, 0.005) {
+	hit := rl.Rectangle{centre.x - radius - 4, centre.y - radius - 4, 2 * radius + 8, 2 * radius + 8}
+	hot := hovered(hit) || ui.active == id
+	if drag(id, hit, &t, 0, 1, 0.005) {
 		value^ = lo * math.pow(hi / lo, t) if scale == .Logarithmic else lo + t * (hi - lo)
 		changed = true
 	}
@@ -551,7 +600,8 @@ knob :: proc(id: Id, centre: rl.Vector2, radius: f32, value: ^f64, lo, hi, origi
 	}
 	rl.DrawCircleV(centre + {0, 2}, radius, fade(rl.BLACK, 0.12))
 	rl.DrawCircleV(centre, radius, theme.field)
-	rl.DrawRing(centre, radius - 1, radius, START, START + SPAN, 48, theme.faint)
+	if hot { rl.DrawCircleV(centre, radius, fade(theme.muted, 0.12)) }
+	rl.DrawRing(centre, radius - 1, radius, START, START + SPAN, 48, theme.muted if hot else theme.faint)
 	angle := f32(START + SPAN * t)
 	from  := f32(START + SPAN * position(origin, lo, hi, scale))
 	rl.DrawRing(centre, radius - 1.2, radius + 0.8, min(from, angle), max(from, angle), 48, tint)
@@ -616,7 +666,7 @@ menu :: proc(id: Id, r: rl.Rectangle, items: []string, right_align := false) -> 
 		choice = ui.menu_result
 		ui.menu_result_of = {}
 	}
-	hot = hovered(r) || (ui.menu_open && ui.menu.owner == id)
+	hot = hovered(r) || ui.active == id || (ui.menu_open && ui.menu.owner == id)
 	if clicked(id, r) {
 		ui.menu_open = true
 		ui.menu_scroll = 0
@@ -632,16 +682,17 @@ menu :: proc(id: Id, r: rl.Rectangle, items: []string, right_align := false) -> 
 	return
 }
 
-dropdown :: proc(id: Id, r: rl.Rectangle, current: string, items: []string, boxed := false, color := rl.Color{}) -> (choice: int, opened: bool) {
+// `lead` is the space before the text; the caller may draw there afterwards.
+dropdown :: proc(id: Id, r: rl.Rectangle, current: string, items: []string, boxed := false, color := rl.Color{}, lead: f32 = 8) -> (choice: int, opened: bool) {
 	hot: bool
 	choice, opened, hot = menu(id, r, items)
 	if boxed {
 		rounded(r, theme.field if hot else theme.well, 7)
 		outline(r, theme.border, 7)
 	} else if hot {
-		rounded(r, fade(theme.muted, 0.1))
+		rounded(r, fade(theme.muted, 0.12))
 	}
-	text_fitted({r.x + 8, r.y, r.width - 32, r.height}, current, color)
+	text_fitted({r.x + lead, r.y, r.width - lead - 24, r.height}, current, color)
 	icon({r.x + r.width - 13, r.y + r.height / 2}, .Chevron_Down, theme.muted, 14)
 	return
 }
@@ -671,7 +722,7 @@ menu_draw :: proc() {
 		row := rl.Rectangle{r.x + 4, list.y + f32(i) * ROW - ui.menu_scroll, r.width - 8, ROW}
 		if row.y + ROW < list.y || row.y > list.y + list.height { continue }
 		if rl.CheckCollisionPointRec(mouse, row) && rl.CheckCollisionPointRec(mouse, list) {
-			rounded(row, fade(theme.accent, 0.16))
+			rounded(row, fade(theme.accent, 0.16), 5)
 			ui.cursor = .POINTING_HAND
 			if rl.IsMouseButtonPressed(.LEFT) {
 				ui.menu_result = i

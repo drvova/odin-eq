@@ -125,7 +125,7 @@ draw_auto_eq_dialog :: proc(w, h: f32) {
 	y += 32
 
 	text({inner.x, y, 200, 18}, "Max bands" if app.right == nil else "Max bands per channel", theme.muted, .Small)
-	number_field({"fit-bands", 0}, {inner.x, y + 20, 210, 34}, &app.fit_bands, 1, 20, .Plain, enabled = !app.fit_precise)
+	number_field({"fit-bands", 0}, {inner.x, y + 20, 210, 34}, &app.fit_bands, 1, 20, .Count, enabled = !app.fit_precise)
 	text({inner.x + 230, y, 200, 18}, "Max correction (±dB)", theme.muted, .Small)
 	number_field({"fit-limit", 0}, {inner.x + 230, y + 20, 210, 34}, &app.fit_limit, 1, 18, .Decibels)
 	y = r.y + r.height - 78
