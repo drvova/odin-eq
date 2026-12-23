@@ -657,7 +657,7 @@ compare :: proc(x, y, menu_width: f32) {
 		c.listen_b = !c.listen_b if c.enabled else true
 		c.enabled = true
 	}
-	rounded(r, theme.accent_fill, 8)
+	raised(r, theme.accent_fill, 8, ui.active == Id{"compare", 0})
 	tint_fill({"compare", 0}, r, 8)
 	for side in ([2]f32{-1, 1}) {
 		points: [25]rl.Vector2
@@ -718,22 +718,14 @@ levels :: proc(x, y, slider: f32) {
 	centre := rl.Vector2{value_x + 76 + 48, y + 59}
 	balance := &app.monitor.balance_db
 	number_field({"balance", 0}, {centre.x - 36, y + 14, 72, 22}, balance, -12, 12, .Decibels, boxed = false)
-	drag({"balance-knob", 0}, {centre.x - 20, centre.y - 20, 40, 40}, balance, -12, 12, 0.1)
-	rl.DrawCircleV(centre, 18, theme.field)
-	hot := hovered({centre.x - 20, centre.y - 20, 40, 40}) || ui.active == Id{"balance-knob", 0}
-	if hot { rl.DrawCircleV(centre, 18, fade(theme.muted, 0.12)) }
-	rl.DrawRing(centre, 17, 18, 0, 360, 48, theme.muted if hot else theme.border)
-	angle := f32(balance^ / 12) * 2.3 - math.PI / 2
-	direction := rl.Vector2{math.cos(angle), math.sin(angle)}
-	rl.DrawLineEx(centre + direction * 9.5, centre + direction * 15.5, 2, theme.accent)
-	text({centre.x - 10, centre.y - 9, 20, 20}, "C" if abs(balance^) < 0.05 else ("R" if balance^ > 0 else "L"), theme.text, .Small, .Center)
+	knob({"balance-knob", 0}, centre, 19, balance, -12, 12, 0, .Linear, theme.accent)
 	heading(centre.x - 30, y + 67, 60, "BAL", align = .Center)
 }
 
 @(private="file")
 monitor_buttons :: proc(x, y: f32) {
 	circle :: proc(id: Id, centre: rl.Vector2, on: bool, tip: string) -> (pressed: bool, ink: rl.Color) {
-		pressed = round_button(id, centre, 18, theme.tone if on else theme.field, !on, tip)
+		pressed = round_button(id, centre, 18, theme.tone if on else theme.field, tip)
 		return pressed, theme.dock if on else theme.muted
 	}
 	centre := rl.Vector2{x + 35, y + 37}
@@ -792,7 +784,7 @@ tone_row :: proc(r: rl.Rectangle) {
 	H :: 30
 
 	play := rl.Vector2{r.x + 36, r.y + r.height / 2}
-	if round_button({"tone", 0}, play, 17, theme.tone, false, "Stop the tone" if t.on else "Play the tone") { t.on = !t.on }
+	if round_button({"tone", 0}, play, 17, theme.tone, "Stop the tone" if t.on else "Play the tone") { t.on = !t.on }
 	icon(play + {0 if t.on else 1, 0}, .Pause if t.on else .Play, theme.side)
 
 	caption :: proc(x, y, w: f32, s: string) { text({x, y, w, 24}, s, theme.muted, .Body, .Center) }
@@ -883,11 +875,13 @@ tone_slider :: proc(r: rl.Rectangle) {
 		app.tone.freq = clamp(graph_freq(r, rl.GetMousePosition().x), dsp.FREQ_MIN, dsp.FREQ_MAX)
 	}
 	x, y := graph_x(r, app.tone.freq), r.y + r.height / 2
-	rounded({r.x, y - 2, r.width, 4}, theme.border, 2)
-	rounded({r.x, y - 2, max(x - r.x, 4), 4}, theme.tone, 2)
-	if hovered(r) || ui.active == id { rl.DrawCircleV({x, y}, 11, fade(theme.tone, 0.25)) }
-	rl.DrawCircleV({x, y}, 7, theme.text)
-	rl.DrawCircleV({x, y}, 5, theme.side)
+	rounded({r.x - 3, y - 4, r.width + 6, 8}, theme.well, 4)
+	outline({r.x - 3, y - 4, r.width + 6, 8}, theme.border, 4)
+	rounded({r.x, y - 1.5, max(x - r.x, 3), 3}, theme.tone, 1.5)
+	hot := hovered(r) || ui.active == id
+	if hot { rl.DrawCircleV({x, y}, 12, fade(theme.tone, 0.25)) }
+	raised_disc({x, y}, 9, lit(theme.cap, hot), ui.active == id)
+	rl.DrawCircleV({x, y}, 2.5, theme.tone)
 }
 
 // ---- Status bar ----

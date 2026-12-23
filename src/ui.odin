@@ -7,6 +7,7 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import rl "vendor:raylib"
+import "vendor:raylib/rlgl"
 import tt "vendor:stb/truetype"
 
 import "audio"
@@ -29,6 +30,12 @@ Theme :: struct {
 	tone:       rl.Color,
 	good, warn, danger: rl.Color,
 	bands:      [7]rl.Color,
+	// Raised controls are lit from above: how much lighter their top and darker their
+	// bottom is than their fill, the edge at both ends, and the strength of their shadow.
+	lift, drop: f32,
+	edge:       [2]rl.Color,
+	shadow:     f32,
+	cap:        rl.Color, // knobs and handles, which have to stand out more than buttons
 }
 
 @(private="file", rodata)
@@ -45,6 +52,7 @@ DARK := Theme{
 		{121, 209, 164, 255}, {240, 172, 117, 255}, {188, 160, 250, 255}, {98, 207, 200, 255},
 		{239, 152, 115, 255}, {163, 183, 252, 255}, {228, 127, 158, 255},
 	},
+	lift = 0.1, drop = 0.14, edge = {{255, 255, 255, 46}, {0, 0, 0, 90}}, shadow = 0.35, cap = {58, 68, 82, 255},
 }
 
 @(private="file", rodata)
@@ -61,6 +69,7 @@ LIGHT := Theme{
 		{29, 108, 76, 255}, {142, 77, 31, 255}, {111, 76, 169, 255}, {20, 105, 107, 255},
 		{155, 68, 32, 255}, {70, 90, 162, 255}, {162, 55, 93, 255},
 	},
+	lift = 0.12, drop = 0.07, edge = {{120, 132, 146, 80}, {90, 102, 116, 150}}, shadow = 0.1, cap = {255, 255, 255, 255},
 }
 
 theme: Theme
@@ -405,6 +414,67 @@ inset :: proc(r: rl.Rectangle, x, y: f32) -> rl.Rectangle {
 	return {r.x + x, r.y + y, r.width - 2 * x, r.height - 2 * y}
 }
 
+// The outline of a rounded rectangle, or of a circle, clockwise.
+@(private="file")
+perimeter :: proc(r: rl.Rectangle, radius: f32) -> (points: [44]rl.Vector2) {
+	curve := min(radius, r.width / 2, r.height / 2)
+	right, bottom := r.x + r.width - curve, r.y + r.height - curve
+	centres := [4]rl.Vector2{{right, bottom}, {r.x + curve, bottom}, {r.x + curve, r.y + curve}, {right, r.y + curve}}
+	STEPS :: len(points) / 4
+	for &p, i in points {
+		angle := (f32(i / STEPS) + f32(i % STEPS) / (STEPS - 1)) * math.PI / 2
+		p = centres[i / STEPS] + {math.cos(angle), math.sin(angle)} * curve
+	}
+	return
+}
+
+// A control that stands out from its panel, or is pushed into it while `down`.
+raised :: proc(r: rl.Rectangle, fill: rl.Color, radius: f32, down := false) {
+	vertex :: proc(p: rl.Vector2, r: rl.Rectangle, colors: [2]rl.Color) {
+		c := rl.ColorLerp(colors[0], colors[1], clamp((p.y - r.y) / r.height, 0, 1))
+		rlgl.Color4ub(c.r, c.g, c.b, c.a)
+		rlgl.Vertex2f(p.x, p.y)
+	}
+	area := on_pixels(r)
+	face, edge := [2]rl.Color{rl.ColorLerp(fill, rl.WHITE, theme.lift), rl.ColorLerp(fill, rl.BLACK, theme.drop)}, theme.edge
+	if down {
+		face = {rl.ColorLerp(fill, rl.BLACK, theme.drop * 1.4), rl.ColorLerp(fill, rl.BLACK, theme.drop * 0.5)}
+		edge = edge.yx
+	} else {
+		rounded({area.x - 0.5, area.y + 1, area.width + 1, area.height + 1.5}, fade(rl.BLACK, theme.shadow), radius + 0.5)
+	}
+	t := 1 / ui.font_scale * math.round(ui.font_scale)
+	outer, inner := perimeter(area, radius), perimeter(inset(area, t, t), radius - t)
+	centre := rl.Vector2{area.x + area.width / 2, area.y + area.height / 2}
+	rlgl.SetTexture(rlgl.GetTextureIdDefault())
+	rlgl.Begin(rlgl.TRIANGLES) // each counter-clockwise, or it would be culled
+	for a, i in outer { vertex(centre, area, face); vertex(outer[(i + 1) % len(outer)], area, face); vertex(a, area, face) }
+	for a, i in outer { // after the whole face, whose slanted pieces would cover some of it
+		next := (i + 1) % len(outer)
+		vertex(a, area, edge); vertex(inner[i], area, edge); vertex(outer[next], area, edge)
+		vertex(outer[next], area, edge); vertex(inner[i], area, edge); vertex(inner[next], area, edge)
+	}
+	rlgl.End()
+	rlgl.SetTexture(0)
+}
+
+raised_disc :: proc(centre: rl.Vector2, radius: f32, fill: rl.Color, down := false) {
+	raised({centre.x - radius, centre.y - radius, 2 * radius, 2 * radius}, fill, radius, down)
+}
+
+// `fill` as it looks under the pointer.
+lit :: proc(fill: rl.Color, hot: bool) -> rl.Color { return rl.ColorLerp(fill, theme.text, 0.08) if hot else fill }
+
+// The handle of a slider, with a line at the exact value.
+handle :: proc(at: f32, r: rl.Rectangle, tint: rl.Color, id: Id, hot: bool) {
+	WIDTH :: 11
+	x := snap(at)
+	cap := rl.Rectangle{x - WIDTH / 2.0, r.y - 2, WIDTH, r.height + 4}
+	if hot { rounded(inset(cap, -3, -3), fade(tint, 0.25), 6) }
+	raised(cap, lit(theme.cap, hot), 3.5, ui.active == id)
+	rounded({x - 1, cap.y + 4, 2, cap.height - 8}, tint, 1)
+}
+
 // ---- Interaction ----
 
 hovered :: proc(r: rl.Rectangle) -> bool {
@@ -436,17 +506,13 @@ tint_fill :: proc(id: Id, r: rl.Rectangle, radius: f32) {
 }
 
 // A round button. Only the circle itself reacts, not the corners around it.
-round_button :: proc(id: Id, centre: rl.Vector2, radius: f32, fill: rl.Color, bordered: bool, tip: string) -> (pressed: bool) {
+round_button :: proc(id: Id, centre: rl.Vector2, radius: f32, fill: rl.Color, tip: string) -> (pressed: bool) {
 	r := rl.Rectangle{centre.x - radius, centre.y - radius, 2 * radius, 2 * radius}
 	inside := rl.CheckCollisionPointCircle(rl.GetMousePosition(), centre, radius)
 	hot := (inside && hovered(r)) || ui.active == id
 	if inside || ui.active == id { pressed = clicked(id, r) && inside }
 	if hot { tooltip(tip) }
-	rl.DrawCircleV(centre, radius, fill)
-	if hot {
-		if bordered { rl.DrawCircleV(centre, radius, fade(theme.muted, 0.22 if ui.active == id else 0.12)) } else { tint_fill(id, r, radius) }
-	}
-	if bordered { rl.DrawRing(centre, radius - 1, radius, 0, 360, 48, theme.muted if hot else theme.border) }
+	raised_disc(centre, radius, lit(fill, hot), ui.active == id)
 	return
 }
 
@@ -472,15 +538,13 @@ draw_tooltip :: proc() {
 	text_fitted(inset(r, 8, 0), ui.tip, theme.text, .Small)
 }
 
-// A bordered push button; `on` lights it in `tint`.
+// A push button; `on` lights it in `tint`.
 button :: proc(id: Id, r: rl.Rectangle, label: string, on := false, tint := rl.Color{}) -> bool {
 	hot := hovered(r) || ui.active == id
 	result := clicked(id, r)
 	color := tint if (tint != {}) else theme.accent
-	rounded(r, theme.field if hot else theme.well, 7)
-	if on { rounded(r, fade(color, 0.24 if hot else 0.16), 7) }
-	if ui.active == id { rounded(r, fade(rl.BLACK, 0.12), 7) }
-	outline(r, fade(color, 0.55) if on else theme.border, 7)
+	raised(r, lit(rl.ColorLerp(theme.field, color, 0.18) if on else theme.field, hot), 7, ui.active == id)
+	if on { outline(r, fade(color, 0.55), 7) }
 	text_fitted(inset(r, 6, 0), label, color if on else theme.text, .Body, .Center)
 	return result
 }
@@ -493,7 +557,7 @@ primary_button :: proc(id: Id, r: rl.Rectangle, label: string, enabled := true) 
 		return false
 	}
 	result := clicked(id, r)
-	rounded(r, theme.accent_fill, 7)
+	raised(r, theme.accent_fill, 7, ui.active == id)
 	tint_fill(id, r, 7)
 	text(r, label, theme.accent_ink, .Body, .Center)
 	return result
@@ -520,7 +584,7 @@ toggle :: proc(id: Id, r: rl.Rectangle, value: ^bool, label: string) -> bool {
 	track := rl.Rectangle{r.x + r.width - W, r.y + (r.height - H) / 2, W, H}
 	if hot { rounded(inset(track, -3, -3), fade(theme.accent if value^ else theme.muted, 0.25), H / 2 + 3) }
 	rounded(track, theme.accent_fill if value^ else theme.border, H / 2)
-	rl.DrawCircleV({track.x + (W - H / 2 if value^ else H / 2), track.y + H / 2}, 5.5, theme.accent_ink if value^ else theme.text)
+	raised_disc({track.x + (W - H / 2 if value^ else H / 2), track.y + H / 2}, 6, theme.accent_ink if value^ else theme.text)
 	text({r.x, r.y, r.width - W - 8, r.height}, label, theme.text)
 	return changed
 }
@@ -646,14 +710,11 @@ wedge :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, tint: rl.Color)
 		h := 3 + (r.height - 3) * x / r.width
 		rl.DrawRectangleRec({r.x + x, r.y + r.height - h, 1.6, h}, tint if x <= t * r.width else theme.border)
 	}
-	thumb := rl.Rectangle{snap(r.x + t * r.width - 3), r.y - 2, 7, r.height + 4}
-	if hovered(inset(r, -6, -4)) || ui.active == id { rounded(inset(thumb, -3, -3), fade(tint, 0.3), 5) }
-	rounded(thumb, theme.dock, 2)
-	outline(thumb, theme.text, 2, 1.6)
+	handle(r.x + t * r.width, r, tint, id, hovered(inset(r, -6, -4)) || ui.active == id)
 	return changed
 }
 
-// A ruler with a flag marking the value.
+// A slider over a ruler.
 ruler :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, tint: rl.Color, enabled := true) -> (changed: bool) {
 	if enabled { changed = drag(id, inset(r, -6, -4), value, lo, hi, (hi - lo) / f64(r.width), .Horizontal) }
 	mid := r.y + r.height / 2
@@ -664,11 +725,8 @@ ruler :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, tint: rl.Color,
 		h := f32(10) if i % 12 == 0 else (6 if i % 6 == 0 else 4)
 		rl.DrawRectangleRec({r.x + r.width * f32(i) / STEPS, mid - h / 2, 1, h}, color)
 	}
-	x := snap(r.x + r.width * f32(clamp((value^ - lo) / (hi - lo), 0, 1)))
-	flag := tint if enabled else theme.muted
-	if enabled && (hovered(inset(r, -6, -4)) || ui.active == id) { rounded({x - 6, r.y - 3, 12, r.height + 6}, fade(tint, 0.25), 4) }
-	rl.DrawRectangleRec({x - 1, r.y, 2, r.height}, flag)
-	rounded({x - 4, r.y - 1, 8, 6}, flag, 1.5)
+	x := r.x + r.width * f32(clamp((value^ - lo) / (hi - lo), 0, 1))
+	handle(x, inset(r, 0, 1), tint if enabled else theme.faint, id, enabled && (hovered(inset(r, -6, -4)) || ui.active == id))
 	return
 }
 
@@ -774,17 +832,20 @@ knob :: proc(id: Id, centre: rl.Vector2, radius: f32, value: ^f64, lo, hi, origi
 		a := math.to_radians(degrees)
 		return centre + {math.cos(a), math.sin(a)} * distance
 	}
-	rl.DrawCircleV(centre + {0, 2}, radius, fade(rl.BLACK, 0.12))
-	rl.DrawCircleV(centre, radius, theme.field)
-	if hot { rl.DrawCircleV(centre, radius, fade(theme.muted, 0.12)) }
-	rl.DrawRing(centre, radius - 1, radius, START, START + SPAN, 48, theme.muted if hot else theme.faint)
+	arc :: proc(centre: rl.Vector2, radius, a, b: f32, color: rl.Color) {
+		WIDTH :: 3
+		// In steps of a few degrees; slivers on a short arc would look speckled.
+		rl.DrawRing(centre, radius - WIDTH, radius, min(a, b), max(a, b), i32(abs(b - a) / 5) + 1, color)
+		for end in ([2]f32{a, b}) { rl.DrawCircleV(at(centre, end, radius - WIDTH / 2.0), WIDTH / 2.0, color) }
+	}
 	angle := f32(START + SPAN * t)
 	from  := f32(START + SPAN * position(origin, lo, hi, scale))
-	rl.DrawRing(centre, radius - 1.2, radius + 0.8, min(from, angle), max(from, angle), 48, tint)
-	for end in ([2]f32{START, START + SPAN}) { rl.DrawLineEx(at(centre, end, radius + 1), at(centre, end, radius + 4), 1, theme.faint) }
-	rl.DrawLineEx(centre, at(centre, angle, radius - 5), 2, tint)
-	rl.DrawCircleV(at(centre, angle, radius), 4, theme.card)
-	rl.DrawCircleV(at(centre, angle, radius), 3, tint)
+	arc(centre, radius, START, START + SPAN, theme.border)
+	if hot { rl.DrawRing(centre, radius - 5, radius + 2, min(from, angle), max(from, angle), i32(abs(angle - from) / 5) + 1, fade(tint, 0.25)) }
+	arc(centre, radius, from, angle, tint)
+	cap := radius - 6
+	raised_disc(centre, cap, lit(theme.cap, hot), ui.active == id)
+	rl.DrawLineEx(at(centre, angle, cap * 0.4), at(centre, angle, cap - 2), 2, theme.text)
 	return
 }
 
