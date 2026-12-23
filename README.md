@@ -21,7 +21,8 @@ To go back to normal, set the Windows output to your headphones again. Closing E
 stops the audio path, so apps stay silent until you do.
 
 Or turn on *Set the Windows output automatically* in the settings. Starting EQ then does
-step 3 except for the volume, and stopping or closing it returns to the device you used before.
+step 3 except for the volume, and stopping or closing it returns to the device you used before. If you pick another output in Windows
+meanwhile, EQ leaves it alone until you turn EQ off and on again.
 
 ## Controls
 
@@ -90,7 +91,8 @@ volume. The top of the graph is full scale and the bottom is -90 dB.
 **If a device is unplugged**, or not connected yet when the app starts, EQ waits for it
 and starts by itself once it is there.
 
-**Your session** is saved within a few seconds of every change, in `%APPDATA%\OdinEQ`.
+**Your session**, including measurements, target and bounds, is saved within a few seconds
+of every change, in `%APPDATA%\OdinEQ`. Curves are read again from their own files.
 
 **If another app blocks the input**: an app in exclusive mode locks every other app out
 of the captured device. The status bar names it when Windows can tell which one it is.

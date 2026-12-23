@@ -2,6 +2,7 @@ package main
 
 import "core:fmt"
 import "core:math"
+import "core:path/filepath"
 import rl "vendor:raylib"
 import "vendor:raylib/rlgl"
 
@@ -540,8 +541,8 @@ draw_legend :: proc(plot: rl.Rectangle) {
 		text_fitted({r.x + 24, r.y, r.width - 24, r.height}, name, theme.text, .Small)
 		r.y += 20
 	}
-	if app.measurement != nil { entry(&r, app.measurement_name, theme.result) }
-	for o, i in app.overlays { entry(&r, o.name, overlay_color(i)) }
+	if app.measurement != nil { entry(&r, filepath.stem(app.measurement_path), theme.result) }
+	for o, i in app.overlays { entry(&r, filepath.stem(o.path), overlay_color(i)) }
 }
 
 @(private="file")

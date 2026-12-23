@@ -104,55 +104,66 @@ open_measurement :: proc() {
 
 open_target :: proc() {
 	if path := file_dialog(false, "Open target", CURVE_FILTER); path != "" && load_curve(&app.target, path) {
-		set_string(&app.target_name, filepath.stem(path))
+		set_string(&app.target_path, path)
 	}
 }
 
 open_bounds :: proc() {
-	path := file_dialog(false, "Open preference bounds", CURVE_FILTER)
-	if path == "" { return }
+	if path := file_dialog(false, "Open preference bounds", CURVE_FILTER); path != "" { load_bounds(path) }
+}
+
+load_bounds :: proc(path: string) -> bool {
 	data, err := os.read_entire_file(path, context.temp_allocator)
-	if err != nil { warn("%s could not be read.", filepath.base(path)); return }
+	if err != nil { warn("%s could not be read.", filepath.base(path)); return false }
 	bounds, ok := dsp.curve_parse_bounds(string(data))
-	if !ok { warn("%s needs three columns: frequency, lower level and upper level.", filepath.base(path)); return }
+	if !ok { warn("%s needs three columns: frequency, lower level and upper level.", filepath.base(path)); return false }
 	unload_bounds()
 	app.bounds = bounds
+	set_string(&app.bounds_path, path)
 	note("Loaded %s", filepath.base(path))
+	return true
 }
 
 unload_bounds :: proc() {
 	for &curve in app.bounds { delete(curve); curve = nil }
 	app.bounds_offset = 0
+	set_string(&app.bounds_path, "")
 }
 
 open_overlay :: proc() {
 	if len(app.overlays) == MAX_OVERLAYS { warn("Up to %d headphones can be compared.", MAX_OVERLAYS); return }
-	path := file_dialog(false, "Open measurement to compare", CURVE_FILTER)
-	if path == "" { return }
+	if path := file_dialog(false, "Open measurement to compare", CURVE_FILTER); path != "" { load_overlay(path) }
+}
+
+load_overlay :: proc(path: string) -> bool {
 	overlay: Overlay
-	if !load_curve(&overlay.curve, path) { return }
-	set_string(&overlay.name, filepath.stem(path))
+	if !load_curve(&overlay.curve, path) { return false }
+	set_string(&overlay.path, path)
 	append(&app.overlays, overlay)
+	return true
 }
 
 remove_overlay :: proc(index: int) {
-	delete(app.overlays[index].name)
+	delete(app.overlays[index].path)
 	delete(app.overlays[index].curve)
 	ordered_remove(&app.overlays, index)
 }
 
-load_measurement :: proc(path: string) {
-	if !load_curve(&app.measurement, path) { return }
+load_measurement :: proc(path: string) -> bool {
+	if !load_curve(&app.measurement, path) { return false }
 	delete(app.right)
 	app.right = nil
-	set_string(&app.measurement_name, filepath.stem(path))
+	set_string(&app.measurement_path, path)
+	set_string(&app.right_path, "")
+	return true
 }
 
 unload_measurement :: proc() {
 	delete(app.measurement)
 	delete(app.right)
 	app.measurement, app.right = nil, nil
-	set_string(&app.measurement_name, "")
+	set_string(&app.measurement_path, "")
+	set_string(&app.right_path, "")
 }
 
 choose_import_path :: proc(side: int) {
@@ -171,7 +182,8 @@ load_stereo_measurement :: proc(left, right: string) -> bool {
 	if !ok { warn("One of the files has no frequency and level columns."); return false }
 	unload_measurement()
 	app.measurement, app.right = pair[0], pair[1]
-	set_string(&app.measurement_name, filepath.stem(left))
+	set_string(&app.measurement_path, left)
+	set_string(&app.right_path, right)
 	note("Loaded separate left and right measurements.")
 	return true
 }
@@ -276,6 +288,25 @@ handle_dropped_files :: proc() {
 // ---- Session: restored on the next launch ----
 
 @(private="file")
+restore_curves :: proc(session: ^Session) -> (ok: bool) {
+	ok = true
+	if session.right != "" {
+		ok &= load_stereo_measurement(session.measurement, session.right)
+	} else if session.measurement != "" {
+		ok &= load_measurement(session.measurement)
+	}
+	if session.target != "" { ok &= load_curve(&app.target, session.target) }
+	if session.bounds != "" { ok &= load_bounds(session.bounds) }
+	for path in session.overlays { ok &= load_overlay(path) }
+	set_string(&app.measurement_path, session.measurement)
+	set_string(&app.right_path, session.right)
+	set_string(&app.target_path, session.target)
+	set_string(&app.bounds_path, session.bounds)
+	app.bounds_offset = clamp(session.bounds_offset, -dsp.GAIN_MAX, dsp.GAIN_MAX)
+	return
+}
+
+@(private="file")
 Session :: struct {
 	source, output: string,
 	running:        bool,
@@ -294,6 +325,13 @@ Session :: struct {
 	route:          bool,
 	route_back:     string,
 	preset_dir:     string,
+	preset_name:    string,
+	measurement:    string, // this and the following are paths
+	right:          string,
+	target:         string,
+	bounds:         string,
+	bounds_offset:  f64,
+	overlays:       []string,
 }
 
 session_path :: proc(name: string) -> (path: string, ok: bool) {
@@ -346,6 +384,8 @@ session_save :: proc(only_changes := false) {
 		}
 		if !saved.precise { impulse_path = "" }
 	}
+	overlays := make([]string, len(app.overlays), context.temp_allocator)
+	for o, i in app.overlays { overlays[i] = o.path }
 	session := Session{
 		source      = app.source,
 		output      = app.output,
@@ -365,6 +405,13 @@ session_save :: proc(only_changes := false) {
 		route       = app.route,
 		route_back  = app.route_back,
 		preset_dir  = app.preset_dir,
+		preset_name = app.preset_name,
+		measurement = app.measurement_path,
+		right       = app.right_path,
+		target      = app.target_path,
+		bounds      = app.bounds_path,
+		bounds_offset = app.bounds_offset,
+		overlays    = overlays,
 	}
 	data, err := json.marshal(session, {pretty = true}, context.temp_allocator)
 	eq := dsp.preset_format(&app.eq, app.eq.preamp, context.temp_allocator)
@@ -416,8 +463,9 @@ session_load :: proc() -> (resume: bool) {
 	app.spectrum, app.route = session.spectrum, session.route
 	set_string(&app.route_back, session.route_back)
 	set_string(&app.preset_dir, session.preset_dir)
+	loaded := true
 	if session.impulse != "" {
-		loaded := load_impulse(session.impulse)
+		loaded = load_impulse(session.impulse)
 		if loaded && session.precise {
 			filter := &app.filters[app.filter - 1]
 			set_string(&filter.path, "")
@@ -428,5 +476,12 @@ session_load :: proc() -> (resume: bool) {
 			set_string(&app.impulse_path, session.impulse) // perhaps on a drive that is not connected now
 		}
 	}
+	loaded &= restore_curves(&session)
+	if !loaded {
+		warn("Some files from last time could not be opened. They may have moved.")
+	} else if !app.message_is_warning {
+		set_string(&app.message, "")
+	}
+	set_string(&app.preset_name, session.preset_name)
 	return session.running
 }

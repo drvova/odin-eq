@@ -26,7 +26,7 @@ Edit :: struct {
 }
 
 // Another headphone shown on the graph for comparison.
-Overlay :: struct { name: string, curve: dsp.Curve } // both owned
+Overlay :: struct { path: string, curve: dsp.Curve } // both owned
 MAX_OVERLAYS :: 6
 
 Comparison :: struct {
@@ -68,6 +68,7 @@ App :: struct {
 	spectrum:        bool,
 	route:           bool, // set the Windows output while running; see routing.odin
 	route_back:      string, // owned; the Windows output to return to, "" when unchanged
+	route_to:        string, // owned; the Windows output EQ set last
 	preset_dir:      string, // owned; "" for the default folder
 	library:         [dynamic]string, // owned names of the presets in that folder
 	preset_name:     string, // owned; display only
@@ -84,7 +85,9 @@ App :: struct {
 	target:          dsp.Curve,
 	bounds:          [2]dsp.Curve, // lower and upper edge of a preferred range, or nil
 	bounds_offset:   f64, // dB, as shown
-	measurement_name, target_name: string, // owned
+	// Files the curves came from, owned; "" without one. After a failed restore a path can
+	// remain without its curve, so that the file is tried again on the next launch.
+	measurement_path, right_path, target_path, bounds_path: string,
 	fit_limit:       f64,
 	fit_bands:       f64,
 	fit_replace:     bool, // dialog choice: true clears before fitting
@@ -163,7 +166,7 @@ main :: proc() {
 	query_capabilities()
 	append(&app.history, Edit{app.eq, app.filter})
 	compile()
-	// After a crash the Windows output may still be the captured device.
+	route_init()
 	if resume { start_audio() } else { route_restore() }
 	library_refresh()
 	defer session_save()
@@ -435,6 +438,7 @@ start_audio :: proc() {
 			app.block.waiting = true
 		} else {
 			block_clear()
+			route_restore() // nothing would play what apps send to the captured device
 			warn("%s", error)
 		}
 		return

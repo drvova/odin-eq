@@ -2,6 +2,7 @@ package main
 
 import "core:fmt"
 import "core:math"
+import "core:path/filepath"
 import "core:slice"
 import win "core:sys/windows"
 import rl "vendor:raylib"
@@ -171,7 +172,7 @@ draw_response_thumbnail :: proc(r: rl.Rectangle) {
 unload_target :: proc() {
 	delete(app.target)
 	app.target = nil
-	set_string(&app.target_name, "")
+	set_string(&app.target_path, "")
 }
 
 // ---- Graph toolbar ----
@@ -229,7 +230,7 @@ graph_header :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 
 	// Target, centred in the space between.
 	loaded := app.target != nil
-	label := (app.target_name if app.target_name != "" else "Target") if loaded else "Choose target"
+	label := filepath.stem(app.target_path) if loaded else "Choose target"
 	w := min(text_width(label) + 56, right - x - 16)
 	t := rl.Rectangle{(x + right - w) / 2, y, w, h}
 	hot := hovered(t)
@@ -259,7 +260,7 @@ legend :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 	}
 	if app.measurement != nil {
 		icon({x + 10, mid}, .Eye, theme.accent)
-		name := app.measurement_name if app.measurement_name != "" else "Measurement"
+		name := filepath.stem(app.measurement_path)
 		w := min(text_width(name), 176)
 		text_fitted({x + 25, r.y, w + 1, r.height}, name, theme.accent)
 		x += w + 32
@@ -281,7 +282,7 @@ legend :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 		label := fmt.tprintf("Compared: %d", len(app.overlays))
 		items := make([dynamic]string, context.temp_allocator)
 		append(&items, "Add a headphone…")
-		for o in app.overlays { append(&items, fmt.tprintf("Remove %s", o.name)) }
+		for o in app.overlays { append(&items, fmt.tprintf("Remove %s", filepath.stem(o.path))) }
 		w := text_width(label) + 36
 		if choice, _ := dropdown({"overlays", 0}, {x - 8, r.y, w, r.height}, label, items[:]); choice == 0 {
 			open_overlay()
