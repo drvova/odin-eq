@@ -536,14 +536,18 @@ bottom_dock :: proc(r: rl.Rectangle) {
 	shrink := clamp(-slack, 0, 36)
 	slider := 137 + slack - 8 * gap + shrink
 
-	top, row1, row2 := r.y + 12, r.y + 53, r.y + 83
+	top, row1, row2 := r.y + 12, r.y + 59, r.y + 88
 	// Where one module ends and the next begins.
 	ends := [6]f32{0 = r.x + GAP / 2, 5 = r.x + r.width - GAP / 2}
 	ends[1] = r.x + 2 * gap + 193
 	ends[2] = ends[1] + 2 * gap + 330
 	ends[3] = ends[2] + 2 * gap + 299 - shrink
 	ends[4] = r.x + r.width - gap - 189
-	for end, i in ends[1:] { module({ends[i] + GAP / 2, r.y + GAP / 2, end - ends[i] - GAP, r.height - GAP}, theme.dock) }
+	for end, i in ends[1:] {
+		area := rl.Rectangle{ends[i] + GAP / 2, r.y + GAP / 2, end - ends[i] - GAP, r.height - GAP}
+		module(area, theme.dock)
+		if i < 4 { module_head(area) } // the last one has no title
+	}
 
 	chain(r.x + gap + 4, top, row1, row2)
 	shape(ends[1] + gap, r.y)
@@ -554,7 +558,7 @@ bottom_dock :: proc(r: rl.Rectangle) {
 
 @(private="file")
 heading :: proc(x, y, w: f32, title: string, color := rl.Color{}, align := Align.Left) {
-	text({x, y + 15, w, 20}, title, color if (color != {}) else theme.muted, .Label, align)
+	text({x, y + 10, w, 20}, title, color if (color != {}) else theme.muted, .Label, align)
 }
 
 @(private="file")
@@ -605,8 +609,8 @@ chain :: proc(x, top, row1, row2: f32) {
 
 @(private="file")
 shape :: proc(x, y: f32) {
-	mid := y + 59
-	explain({x + 4, y + 15, 100, 86}, "Contrast: raises or lowers bass and treble together")
+	mid := y + 62
+	explain({x + 4, y + 9, 100, 97}, "Contrast: raises or lowers bass and treble together")
 	heading(x + 4, y, 100, "CONTRAST", align = .Center)
 	centre := rl.Vector2{x + 54, mid}
 	drag({"contrast-drag", 0}, {centre.x - 34, mid - 20, 68, 40}, &app.eq.contrast, -dsp.CONTRAST_MAX, dsp.CONTRAST_MAX, 0.1)
@@ -627,9 +631,9 @@ shape :: proc(x, y: f32) {
 	if warm > 0 { rl.DrawSplineLinear(raw_data(bend[:]), len(bend), 6, fade(theme.accent, 0.25 * warm)) }
 	rl.DrawSplineLinear(raw_data(bend[:]), len(bend), 1.8, theme.accent)
 	for end in ([2]rl.Vector2{bend[0], bend[len(bend) - 1]}) { grip(end, 5, theme.accent, warm, ui.active == Id{"contrast-drag", 0}) }
-	number_field({"contrast", 0}, {x + 10, y + 77, 88, 24}, &app.eq.contrast, -dsp.CONTRAST_MAX, dsp.CONTRAST_MAX, .Decibels, boxed = false)
+	number_field({"contrast", 0}, {x + 10, y + 82, 88, 24}, &app.eq.contrast, -dsp.CONTRAST_MAX, dsp.CONTRAST_MAX, .Decibels, boxed = false)
 
-	explain({x + 104, y + 15, 92, 86}, "Tilt: up for more treble and less bass, down for the reverse")
+	explain({x + 104, y + 9, 92, 97}, "Tilt: up for more treble and less bass, down for the reverse")
 	heading(x + 100, y, 100, "TILT", align = .Center)
 	centre.x = x + 150
 	drag({"tilt-drag", 0}, {centre.x - 34, mid - 20, 68, 40}, &app.eq.tilt, -dsp.TILT_MAX, dsp.TILT_MAX, 0.02)
@@ -643,10 +647,10 @@ shape :: proc(x, y: f32) {
 	if warm > 0 { rl.DrawLineEx(centre - arm, centre + arm, 6, fade(theme.accent, 0.25 * warm)) }
 	rl.DrawLineEx(centre - arm, centre + arm, 1.8, theme.accent)
 	grip(centre, 6.5, theme.accent, warm, ui.active == Id{"tilt-drag", 0})
-	number_field({"tilt", 0}, {x + 100, y + 77, 100, 24}, &app.eq.tilt, -dsp.TILT_MAX, dsp.TILT_MAX, .Octave_Slope, boxed = false)
+	number_field({"tilt", 0}, {x + 100, y + 82, 100, 24}, &app.eq.tilt, -dsp.TILT_MAX, dsp.TILT_MAX, .Octave_Slope, boxed = false)
 
 	heading(x + 208, y, 109, "RANGE", align = .Center)
-	box := rl.Rectangle{x + 208, y + 49, 109, 39}
+	box := rl.Rectangle{x + 208, y + 54, 109, 39}
 	@(static, rodata) tips := [dsp.Tilt_Range]string{.Full = "Tilt the full range", .Broad = "Tilt a broad range", .Mid = "Tilt the midrange"}
 	cells := even_cells(box, len(dsp.Tilt_Range))
 	pressed, over := switch_cells({"tilt-range", 0}, box, cells, int(app.eq.tilt_range), theme.accent)
@@ -668,9 +672,9 @@ shape :: proc(x, y: f32) {
 compare :: proc(x, y, menu_width: f32) {
 	c := &app.compare
 	heading(x + 16, y, 80, "COMPARE")
-	if c.enabled && icon_button({"compare-close", 0}, {x + 84, y + 15, 20, 20}, .Close, "Stop comparing (B)", size = 13) { toggle_comparison() }
+	if c.enabled && icon_button({"compare-close", 0}, {x + 84, y + 10, 20, 20}, .Close, "Stop comparing (B)", size = 13) { toggle_comparison() }
 
-	r := rl.Rectangle{x + 18, y + 39, 87, 54}
+	r := rl.Rectangle{x + 18, y + 47, 87, 54}
 	hot := hovered(r)
 	if hot { tooltip("Switch between your EQ (A) and the reference (B)") }
 	if clicked({"compare", 0}, r) {
@@ -707,17 +711,17 @@ compare :: proc(x, y, menu_width: f32) {
 
 	menu_x := x + 118
 	@(static, rodata) items := []string{"No EQ", "Current settings"}
-	explain({menu_x, y + 39, menu_width + 6, 26}, "What B plays: no EQ, or a copy of your current settings")
-	choice, _ := dropdown({"reference", 0}, {menu_x, y + 39, menu_width + 6, 26}, c.reference_name if c.reference_name != "" else items[0], items)
+	explain({menu_x, y + 45, menu_width + 6, 26}, "What B plays: no EQ, or a copy of your current settings")
+	choice, _ := dropdown({"reference", 0}, {menu_x, y + 45, menu_width + 6, 26}, c.reference_name if c.reference_name != "" else items[0], items)
 	switch choice {
 	case 0: set_reference({auto_preamp = true}, "")
 	case 1: set_reference(app.eq, "Snapshot")
 	}
-	rl.DrawRectangleRec({menu_x + 6, y + 67, menu_width, 1}, theme.border)
-	match := rl.Rectangle{menu_x + 6, y + 71, 68, 24}
-	checkbox({"match", 0}, match, &c.match, "Match", "Make A and B equally loud, turning both down if one would clip")
-	if c.match { explain({menu_x + menu_width - 62, y + 71, 68 + NUMBER_PAD, 24}, "Extra level for B, on top of the match") }
-	number_field({"offset", 0}, {menu_x + menu_width - 62, y + 71, 68 + NUMBER_PAD, 24}, &c.offset, -12, 12, .Decibels, enabled = c.match, boxed = false, align = .Right)
+	rl.DrawRectangleRec({menu_x + 6, y + 73, menu_width, 1}, theme.border)
+	match := rl.Rectangle{menu_x + 6, y + 76, 70, 24}
+	small_switch({"match", 0}, match, &c.match, "Match", "Make A and B equally loud, turning both down if one would clip")
+	if c.match { explain({menu_x + menu_width - 62, y + 76, 68 + NUMBER_PAD, 24}, "Extra level for B, on top of the match") }
+	number_field({"offset", 0}, {menu_x + menu_width - 62, y + 76, 68 + NUMBER_PAD, 24}, &c.offset, -12, 12, .Decibels, enabled = c.match, boxed = false, align = .Right)
 }
 
 @(private="file")
@@ -725,35 +729,40 @@ levels :: proc(x, y, slider: f32) {
 	heading(x + 16, y, 80, "LEVELS")
 	value_x := x + 87 + slider + 4
 
-	auto := rl.Rectangle{value_x + 4, y + 15, 72, 20}
-	if checkbox({"auto", 0}, auto, &app.eq.auto_preamp, "Auto", "Set the trim so that boosts cannot clip") { app.eq.preamp = app.preamp_db } // manual starts from the current level
+	auto := rl.Rectangle{value_x + 4, y + 10, 72, 20}
+	if small_switch({"auto", 0}, auto, &app.eq.auto_preamp, "Auto", "Set the trim so that boosts cannot clip") { app.eq.preamp = app.preamp_db } // manual starts from the current level
 
-	ahr := rl.Rectangle{x + 87, y + 15, slider - 4, 20}
-	reduction := audio.engine_headroom_db(app.engine)
-	checkbox({"ahr", 0}, ahr, &app.monitor.headroom, fmt.tprintf("AHR %s", format_number(reduction, .Decibels)) if reduction < -0.05 else "AHR",
-		"Automatic headroom: turns the output down only when it would clip, and holds that level")
+	ahr := rl.Rectangle{x + 87, y + 10, slider + 4, 20}
+	label, tip := "AHR", "Automatic headroom: turns the output down only when it would clip, and holds that level"
+	if reduction := audio.engine_headroom_db(app.engine); reduction < -0.05 {
+		amount := format_number(reduction, .Decibels)
+		full := fmt.tprintf("AHR %s", amount)
+		// In a narrow window it would run into Auto.
+		if SMALL_SWITCH + text_width(full) <= ahr.width { label = full } else { tip = fmt.tprintf("%s. Now %s", tip, amount) }
+	}
+	small_switch({"ahr", 0}, ahr, &app.monitor.headroom, label, tip)
 
 	manual := !app.eq.auto_preamp
 	row := value_x + 76 + NUMBER_PAD - (x + 16)
-	explain({x + 16, y + 41, row, 24}, "Trim: the level of the EQ. Lower it to make room for boosts" if manual else "Trim: Auto sets it. Turn Auto off to set it yourself")
-	text({x + 16, y + 41, 60, 24}, "Trim")
+	explain({x + 16, y + 47, row, 24}, "Trim: the level of the EQ. Lower it to make room for boosts" if manual else "Trim: Auto sets it. Turn Auto off to set it yourself")
+	text({x + 16, y + 47, 60, 24}, "Trim")
 	trim := app.preamp_db
-	changed := ruler({"trim-ruler", 0}, {x + 87, y + 43, slider, 20}, &trim, -24, 12, theme.bands[4], manual)
-	changed |= number_field({"preamp", 0}, {value_x, y + 41, 76 + NUMBER_PAD, 24}, &trim, -60, 12, .Decibels, enabled = manual, boxed = false, align = .Right)
+	changed := ruler({"trim-ruler", 0}, {x + 87, y + 49, slider, 20}, &trim, -24, 12, theme.bands[4], manual)
+	changed |= number_field({"preamp", 0}, {value_x, y + 47, 76 + NUMBER_PAD, 24}, &trim, -60, 12, .Decibels, enabled = manual, boxed = false, align = .Right)
 	if changed { app.eq.preamp = trim }
 
-	explain({x + 16, y + 71, row, 24}, "Volume: how loud EQ plays")
-	text({x + 16, y + 71, 60, 24}, "Volume")
-	wedge({"volume-wedge", 0}, {x + 87, y + 74, slider, 18}, &app.volume_db, -60, 0, theme.accent)
-	number_field({"volume", 0}, {value_x, y + 71, 76 + NUMBER_PAD, 24}, &app.volume_db, -80, 0, .Decibels, boxed = false, align = .Right)
+	explain({x + 16, y + 76, row, 24}, "Volume: how loud EQ plays")
+	text({x + 16, y + 76, 60, 24}, "Volume")
+	wedge({"volume-wedge", 0}, {x + 87, y + 79, slider, 18}, &app.volume_db, -60, 0, theme.accent)
+	number_field({"volume", 0}, {value_x, y + 76, 76 + NUMBER_PAD, 24}, &app.volume_db, -80, 0, .Decibels, boxed = false, align = .Right)
 
 	// Balance
-	centre := rl.Vector2{value_x + 76 + 48, y + 59}
+	centre := rl.Vector2{value_x + 76 + 48, y + 65}
 	balance := &app.monitor.balance_db
-	explain({centre.x - 36, y + 14, 72, 87}, "Balance: up turns the left side down, down turns the right side down")
-	number_field({"balance", 0}, {centre.x - 36, y + 14, 72, 22}, balance, -12, 12, .Decibels, boxed = false)
+	explain({centre.x - 36, y + 9, 72, 99}, "Balance: up turns the left side down, down turns the right side down")
+	number_field({"balance", 0}, {centre.x - 36, y + 9, 72, 22}, balance, -12, 12, .Decibels, boxed = false)
 	knob({"balance-knob", 0}, centre, 19, balance, -12, 12, 0, .Linear, theme.accent)
-	heading(centre.x - 30, y + 67, 60, "BAL", align = .Center)
+	heading(centre.x - 30, y + 78, 60, "BAL", align = .Center)
 }
 
 @(private="file")

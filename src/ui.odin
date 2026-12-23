@@ -585,6 +585,19 @@ MODULE_RADIUS :: 10
 // A panel of the window, which holds the controls that belong together.
 module :: proc(r: rl.Rectangle, fill: rl.Color) { raised(r, fill, MODULE_RADIUS) }
 
+// The darker strip at the top of a module, which holds its titles.
+HEAD :: 31
+module_head :: proc(r: rl.Rectangle) {
+	area := inset(on_pixels(r), 1, 1) // inside its edge
+	strip := rl.Rectangle{area.x, area.y, area.width, HEAD - 1}
+	bottom := strip.y + strip.height
+	outer := perimeter(area, MODULE_RADIUS - 1)
+	for &p in outer { p.y = min(p.y, bottom) }
+	shade := fade(rl.BLACK, theme.shadow * 0.5)
+	gradient(strip, outer[:], {shade, shade})
+	rl.DrawRectangleRec({strip.x, bottom, strip.width, 1}, theme.border)
+}
+
 // Fades what lies in `r` into the module it was drawn on, more toward the bottom, or toward
 // the top with `up`.
 fade_out :: proc(r, on: rl.Rectangle, fill: rl.Color, amount: f32, up := false) {
@@ -901,44 +914,35 @@ icon_button :: proc(id: Id, r: rl.Rectangle, i: Icon, tip := "", color := rl.Col
 	return result
 }
 
+sliding_switch :: proc(id: Id, track: rl.Rectangle, on, hot: bool) {
+	t, warm, round := lit_up(id, on), warmth(id, hot), track.height / 2
+	if warm > 0 { rounded(inset(track, -3, -3), fade(rl.ColorLerp(theme.muted, theme.accent, t), 0.25 * warm), round + 3) }
+	if t < 1 { sunken(track, round) }
+	if t > 0 { raised(track, rl.ColorLerp(theme.well, theme.accent, t), round, down = true) }
+	raised_disc({track.x + round + (track.width - track.height) * t, track.y + round}, round * 0.75, rl.ColorLerp(theme.muted, theme.accent_ink, t))
+}
+
 toggle :: proc(id: Id, r: rl.Rectangle, value: ^bool, label: string) -> bool {
 	hot := hovered(r) || ui.active == id
 	changed := clicked(id, r)
 	if changed { value^ = !value^ }
 	W, H :: 30, 16
-	track := rl.Rectangle{r.x + r.width - W, r.y + (r.height - H) / 2, W, H}
-	t, warm := lit_up(id, value^), warmth(id, hot)
-	if warm > 0 { rounded(inset(track, -3, -3), fade(rl.ColorLerp(theme.muted, theme.accent, t), 0.25 * warm), H / 2 + 3) }
-	if t < 1 { sunken(track, H / 2) }
-	if t > 0 { raised(track, rl.ColorLerp(theme.well, theme.accent, t), H / 2, down = true) }
-	raised_disc({track.x + H / 2 + (W - H) * t, track.y + H / 2}, 6, rl.ColorLerp(theme.text, theme.accent_ink, t))
+	sliding_switch(id, {r.x + r.width - W, r.y + (r.height - H) / 2, W, H}, value^, hot)
 	text({r.x, r.y, r.width - W - 8, r.height}, label, theme.text)
 	return changed
 }
 
-// Only the box and its label react, not the rest of `r`.
-checkbox :: proc(id: Id, r: rl.Rectangle, value: ^bool, label, tip: string) -> bool {
+// A small switch before its label. Only these two react, not the rest of `r`.
+SMALL_SWITCH :: 25 // with the gap after it
+small_switch :: proc(id: Id, r: rl.Rectangle, value: ^bool, label, tip: string) -> bool {
 	r := r
-	r.width = min(r.width, 19 + text_width(label))
+	r.width = min(r.width, SMALL_SWITCH + text_width(label))
 	hot := hovered(r) || ui.active == id
 	if hot { tooltip(tip) }
 	changed := clicked(id, r)
 	if changed { value^ = !value^ }
-	box := rl.Rectangle{r.x, r.y + (r.height - 13) / 2, 13, 13}
-	t, warm := lit_up(id, value^), warmth(id, hot)
-	if warm > 0 { rounded(inset(box, -3, -3), fade(rl.ColorLerp(theme.muted, theme.accent, t), 0.25 * warm), 6) }
-	if t < 1 {
-		sunken(box, 3)
-		outline(box, rl.ColorLerp(theme.faint, theme.text, warm), 3)
-	}
-	if t > 0 {
-		centre := rl.Vector2{box.x + 6.5, box.y + 6.5}
-		emerge(t, centre, 0.6)
-		glow(box, 3, theme.accent)
-		raised(box, theme.accent, 3)
-		icon(centre, .Check, theme.accent_ink, 11)
-	}
-	text({r.x + 19, r.y, r.width, r.height}, label)
+	sliding_switch(id, {r.x, r.y + (r.height - 12) / 2, 20, 12}, value^, hot)
+	text({r.x + SMALL_SWITCH, r.y, r.width, r.height}, label)
 	return changed
 }
 
