@@ -354,6 +354,7 @@ render_block :: proc(e: ^Engine) {
 
 	source: [BLOCK]dsp.Frame
 	if e.cable.handle != nil { cable_read(&e.cable, source[:]) } else { link_read(&e.link, source[:]) }
+	discard_invalid(source[:])
 	raise_peak(&e.input_peak, block_peak(source[:]))
 	if e.convolution.block > 0 { dsp.convolver_run(&e.convolution, source[:], source[:]) }
 
@@ -392,6 +393,17 @@ on_playback :: proc "c" (device: ^ma.device, output, _: rawptr, frame_count: u32
 		block := buffer[:len(target)]
 		out_ring_read(&e.out, block)
 		for frame, i in block { target[i] = {f32(frame[0]), f32(frame[1])} }
+	}
+}
+
+// Filters remember their input, so a single invalid sample from another app would
+// otherwise spoil the sound until the engine restarts.
+@(private)
+discard_invalid :: proc(block: []dsp.Frame) {
+	for &frame in block {
+		for &sample in frame {
+			if math.is_nan(sample) || math.is_inf(sample) { sample = 0 }
+		}
 	}
 }
 

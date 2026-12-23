@@ -189,3 +189,39 @@ curve_parsing_and_interpolation :: proc(t: ^testing.T) {
 	_, bad := curve_parse("no numbers here\n1000,5")
 	testing.expect(t, !bad)
 }
+
+// The predicted loudness against tones that really went through the filters.
+@(test)
+level_matches_processed_audio :: proc(t: ^testing.T) {
+	RATE :: 48_000.0
+	TONES :: 60
+	s: State
+	band_add(&s, {type = .Low_Shelf, enabled = true, freq = 200, gain = 9, q = 0.7})
+	band_add(&s, {type = .Peak, channel = .Left, enabled = true, freq = 3000, gain = -12, q = 1})
+	band_add(&s, {type = .Peak, channel = .Side, enabled = true, freq = 1000, gain = 8, q = 0.8})
+	program, _ := program_make(&s, RATE)
+	program.gain = 1
+	p := new(Processor); defer free(p)
+	processor_init(p, RATE)
+	processor_set(p, &program)
+
+	before, after: f64
+	block: [256]Frame
+	for b in 0 ..< 600 {
+		for &f, i in block {
+			f = 0
+			time := f64(b * len(block) + i) / RATE
+			for tone in 0 ..< TONES {
+				// Alternate in-phase and quadrature channels, so that they are unrelated.
+				phase := math.TAU * FREQ_MIN * math.pow(f64(1000), (f64(tone) + 0.5) / TONES) * time
+				f += {math.sin(phase), math.cos(phase)}
+			}
+		}
+		if b >= 100 { for f in block { before += f[0] * f[0] + f[1] * f[1] } }
+		processor_run(p, block[:])
+		if b >= 100 { for f in block { after += f[0] * f[0] + f[1] * f[1] } }
+	}
+	measured := 10 * math.log10(after / before)
+	predicted := program_level_db(&program, RATE)
+	testing.expectf(t, abs(measured - predicted) < 0.3, "predicted %v dB, measured %v dB", predicted, measured)
+}

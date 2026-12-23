@@ -77,3 +77,10 @@ output_ring_counts_dropouts :: proc(t: ^testing.T) {
 	for _ in 0 ..< 3 { out_ring_read(r, block[:]) }
 	testing.expect_value(t, r.dropouts, 1)
 }
+
+@(test)
+invalid_samples_become_silence :: proc(t: ^testing.T) {
+	block := [3]dsp.Frame{{0.5, math.nan_f64()}, {math.inf_f64(1), -0.25}, {1, math.inf_f64(-1)}}
+	discard_invalid(block[:])
+	testing.expect_value(t, block, [3]dsp.Frame{{0.5, 0}, {0, -0.25}, {1, 0}})
+}

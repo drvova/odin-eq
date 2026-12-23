@@ -683,7 +683,6 @@ draw_dialog :: proc(w, h: f32) {
 	case .None:
 	case .Auto_EQ:        draw_auto_eq_dialog(w, h)
 	case .Crossfeed:      draw_crossfeed_dialog(w, h)
-	case .Preset_Source:  draw_preset_source_dialog(w, h)
 	case .Engine:         draw_engine_dialog(w, h)
 	case .Settings:       draw_settings_dialog(w, h)
 	case .Stereo_Import:  draw_stereo_import_dialog(w, h)
@@ -721,31 +720,6 @@ draw_crossfeed_dialog :: proc(w, h: f32) {
 	y += 74
 	if toggle({"cf-on", 0}, {r.x + 20, y, 200, 34}, &app.monitor.crossfeed, "Enable crossfeed") {}
 	if primary_button({"cf-close", 0}, {r.x + r.width - 140, y, 120, 34}, "Done") { app.dialog = .None }
-}
-
-@(private="file")
-draw_preset_source_dialog :: proc(w, h: f32) {
-	r := dialog_frame("Import preset", w, h, 460, 230)
-	text({r.x + 20, r.y + 50, r.width - 40, 22}, "At which sample rate were the filters designed?", theme.muted, .Small)
-	y := r.y + 90
-	rates := []int{44_100, 48_000, 96_000}
-	for rate, i in rates {
-		x := r.x + 20 + f32(i) * (r.width - 40) / 3
-		cell := rl.Rectangle{x + 4, y, (r.width - 40) / 3 - 8, 40}
-		label := fmt.tprintf("%d kHz", rate / 1000)
-		if button({"rate", i}, cell, label, app.pending_rate == f64(rate)) {
-			app.pending_rate = f64(rate)
-		}
-	}
-	y += 60
-	if button({"src-cancel", 0}, {r.x + 20, y, 120, 36}, "Cancel") {
-		set_string(&app.pending_preset, "")
-		app.dialog = .None
-	}
-	if primary_button({"src-ok", 0}, {r.x + r.width - 160, y, 140, 36}, "Import") {
-		import_pending_preset()
-		app.dialog = .None
-	}
 }
 
 // Everything about playback that is set once and then left alone.

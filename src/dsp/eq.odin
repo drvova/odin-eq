@@ -182,6 +182,20 @@ program_response_db :: proc(p: ^Program, side: int, freq, sample_rate: f64) -> (
 	return
 }
 
+// How much louder the program makes music, in dB, excluding the preamp. Assumes equal
+// power in every octave, which music comes close to, and unrelated channels.
+program_level_db :: proc(p: ^Program, sample_rate: f64) -> f64 {
+	STEPS :: 128
+	power: f64
+	for i in 0 ..< STEPS {
+		freq := FREQ_MIN * math.pow(FREQ_MAX / FREQ_MIN, (f64(i) + 0.5) / STEPS)
+		gain: [4]f64
+		for &g, side in gain { g = math.pow(10, program_response_db(p, side, freq, sample_rate) / 10) }
+		power += (gain[0] + gain[1]) / 2 * (gain[2] + gain[3]) / 2 / STEPS
+	}
+	return 10 * math.log10(power)
+}
+
 // Compiles the state and reports the preamp actually applied, in dB.
 // `impulse` is an optional convolution whose gain the automatic preamp must cover.
 program_make :: proc(s: ^State, sample_rate: f64, impulse: ^Impulse = nil) -> (p: Program, preamp_db: f64) {

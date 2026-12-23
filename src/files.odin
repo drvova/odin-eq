@@ -37,19 +37,7 @@ file_dialog :: proc(save: bool, title, filter: string, extension := "txt") -> st
 }
 
 open_preset :: proc() {
-	path := file_dialog(false, "Open preset", PRESET_FILTER)
-	if path == "" { return }
-	// Confirm the source's design sample rate once; most Equalizer APO presets
-	// target 44.1 or 48 kHz and the choice shifts the filters near Nyquist.
-	set_string(&app.pending_preset, path)
-	app.pending_rate = 48_000
-	app.dialog = .Preset_Source
-}
-
-import_pending_preset :: proc() {
-	if app.pending_preset == "" { return }
-	load_preset(app.pending_preset)
-	set_string(&app.pending_preset, "")
+	if path := file_dialog(false, "Open preset", PRESET_FILTER); path != "" { load_preset(path) }
 }
 
 load_preset :: proc(path: string) {

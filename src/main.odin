@@ -9,7 +9,7 @@ import rl "vendor:raylib"
 import "audio"
 import "dsp"
 
-Dialog :: enum { None, Auto_EQ, Crossfeed, Preset_Source, Engine, Settings, Stereo_Import }
+Dialog :: enum { None, Auto_EQ, Crossfeed, Engine, Settings, Stereo_Import }
 Group  :: struct { active: bool, start, end: dsp.Band, members: [dsp.MAX_BANDS]bool }
 
 // Another headphone shown on the graph for comparison.
@@ -25,7 +25,7 @@ Comparison :: struct {
 	listen_b:    bool, // play the reference instead of the current
 	match:       bool, // level-match compared curves
 	offset:      f64,  // dB applied to the reference while matching
-	delta:       f64,  // measured match correction, informational
+	delta:       f64,  // how much louder the current EQ makes music than the reference, dB, before preamps
 }
 
 App :: struct {
@@ -68,9 +68,6 @@ App :: struct {
 	fit_replace:     bool, // dialog choice: true clears before fitting
 	fit_precise:     bool, // dialog choice: a convolution filter instead of bands
 	export_without_headroom: bool, // leave the automatic preamp out of saved presets
-	pending_preset:  string, // owned; path awaiting the sample-rate dialog
-	pending_rate:    f64,
-	pending_skipped: int,
 
 	// Derived from `eq` whenever it changes.
 	program:         dsp.Program,
@@ -352,17 +349,17 @@ compile :: proc() {
 		monitor.inspect_hz, monitor.inspect_q = band.freq, band.q
 	}
 	c := &app.compare
-	key := Compile_Key{app.eq, display_rate(), app.bypass, app.tone, app.volume_db, monitor, c.listen_b, c.match, c.offset, revision}
+	key := Compile_Key{app.eq, display_rate(), app.bypass, app.tone, app.volume_db, monitor, c.listen_b, c.enabled && c.match, c.offset, revision}
 	if key == app.compiled { return }
 	rebuild := key.rate != app.compiled.rate || key.revision != app.compiled.revision
 	if rebuild || key.eq != app.compiled.eq {
 		app.program, app.preamp_db = dsp.program_make(&app.eq, key.rate, &app.impulse)
 	}
-	if rebuild || c.reference != app.compiled.eq {
+	if rebuild {
 		c.program, c.preamp_db = dsp.program_make(&c.reference, key.rate, &app.impulse)
 	}
 	if key.match {
-		c.delta = reference_level_db() - current_level_db()
+		c.delta = dsp.program_level_db(&app.program, key.rate) - dsp.program_level_db(&c.program, key.rate)
 	}
 	app.compiled = key
 	if app.engine.running {
@@ -374,32 +371,18 @@ compile :: proc() {
 	}
 }
 
-// The reference's preamp plus the user's optional offset (dB).
+// The preamp of whichever side is playing, in dB. Matching brings the reference to the
+// loudness of the current EQ; if it would clip there, both come down together.
 listening_preamp :: proc() -> f64 {
 	c := &app.compare
-	if !c.enabled || !c.listen_b { return app.preamp_db }
-	if c.match { return c.preamp_db + c.delta + c.offset }
-	return c.preamp_db
-}
-
-// Average absolute response across the audible band, in dB. A cheap proxy that
-// matches a sweep's integrated level closely enough for the Match knob.
-@(private="file")
-current_level_db  :: proc() -> f64 { return program_level(&app.program) }
-@(private="file")
-reference_level_db :: proc() -> f64 { return program_level(&app.compare.program) }
-
-@(private="file")
-program_level :: proc(p: ^dsp.Program) -> (db: f64) {
-	STEPS :: 64
-	fs := display_rate()
-	for i in 0 ..< STEPS {
-		f := dsp.FREQ_MIN * math.pow(dsp.FREQ_MAX / dsp.FREQ_MIN, f64(i) / (STEPS - 1))
-		left, right := dsp.program_response_db(p, 0, f, fs), dsp.program_response_db(p, 1, f, fs)
-		mid, side := dsp.program_response_db(p, 2, f, fs), dsp.program_response_db(p, 3, f, fs)
-		db += (max(left, right) + max(mid, side)) / f64(STEPS)
+	if !c.enabled { return app.preamp_db }
+	current, reference := app.preamp_db, c.preamp_db
+	if c.match {
+		matched := current + c.delta + c.offset
+		excess := max(matched - reference, 0) // its own preamp is the most it can take
+		current, reference = current - excess, matched - excess
 	}
-	return
+	return reference if c.listen_b else current
 }
 
 start_audio :: proc() {

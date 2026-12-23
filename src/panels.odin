@@ -582,7 +582,9 @@ compare :: proc(x, y, menu_width: f32) {
 	case 1: set_reference(app.eq, "Snapshot")
 	}
 	rl.DrawRectangleRec({menu_x + 6, y + 67, menu_width, 1}, theme.border)
-	checkbox({"match", 0}, {menu_x + 6, y + 71, 68, 24}, &c.match, "Match")
+	match := rl.Rectangle{menu_x + 6, y + 71, 68, 24}
+	if hovered(match) { tooltip("Make A and B equally loud, turning both down if one would clip") }
+	checkbox({"match", 0}, match, &c.match, "Match")
 	number_field({"offset", 0}, {menu_x + menu_width - 62, y + 71, 68, 24}, &c.offset, -12, 12, .Decibels, enabled = c.match, boxed = false, align = .Right)
 }
 
