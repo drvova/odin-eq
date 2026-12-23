@@ -33,12 +33,27 @@ curve_parse_pair :: proc(left, right: string, allocator := context.allocator) ->
 	return pair, true
 }
 
+// The lower and upper edge of a preferred range, from rows of "frequency, level, level".
+// Both move by the same amount, so that their middle averages 0 dB over the midrange.
+curve_parse_bounds :: proc(text: string, allocator := context.allocator) -> (bounds: [2]Curve, ok: bool) {
+	bounds[0] = curve_read(text, allocator) or_return
+	bounds[1], ok = curve_read(text, allocator, column = 2)
+	if !ok {
+		delete(bounds[0], allocator)
+		return {}, false
+	}
+	levels := [2]f64{curve_level(bounds[0]), curve_level(bounds[1])}
+	for curve in bounds { curve_shift(curve, -(levels[0] + levels[1]) / 2) }
+	if levels[0] > levels[1] { bounds[0], bounds[1] = bounds[1], bounds[0] }
+	return bounds, true
+}
+
 @(private="file")
-curve_read :: proc(text: string, allocator := context.allocator) -> (curve: Curve, ok: bool) {
+curve_read :: proc(text: string, allocator := context.allocator, column := 1) -> (curve: Curve, ok: bool) {
 	points := make([dynamic]Point, allocator)
 	it := strings.trim_prefix(text, "\ufeff")
 	for line in strings.split_lines_iterator(&it) {
-		freq, level := curve_row(line) or_continue
+		freq, level := curve_row(line, column) or_continue
 		if !(freq > 0) || math.is_inf(freq) || math.is_nan(level) || math.is_inf(level) { continue }
 		append(&points, Point{freq, level})
 	}
@@ -50,27 +65,27 @@ curve_read :: proc(text: string, allocator := context.allocator) -> (curve: Curv
 	return points[:], true
 }
 
-// The first two numbers of a row. Commas are decimal when something else separates the
+// The first number of a row and the one in `column`. Commas are decimal when something else separates the
 // columns ("20,5; 83,2") and separators otherwise ("20.5,83.2" or "20,83").
 @(private="file")
-curve_row :: proc(line: string) -> (freq, level: f64, ok: bool) {
+curve_row :: proc(line: string, column: int) -> (freq, level: f64, ok: bool) {
 	is_separator :: proc(r: rune) -> bool { return r == ';' || r == ' ' || r == '\t' || r == '"' }
 	cells := make([dynamic]string, context.temp_allocator)
 	for cell in strings.fields_proc(line, is_separator, context.temp_allocator) {
 		if trimmed := strings.trim(cell, ","); trimmed != "" { append(&cells, trimmed) }
 	}
-	decimal := len(cells) >= 2 && !strings.contains(line, ".") &&
-	           strings.count(cells[0], ",") <= 1 && strings.count(cells[1], ",") <= 1
+	decimal := len(cells) > column && !strings.contains(line, ".")
+	if decimal { for cell in cells[:column + 1] { decimal &&= strings.count(cell, ",") <= 1 } }
 	if decimal {
-		for &cell in cells[:2] { cell, _ = strings.replace(cell, ",", ".", 1, context.temp_allocator) }
+		for &cell in cells[:column + 1] { cell, _ = strings.replace(cell, ",", ".", 1, context.temp_allocator) }
 	} else {
 		columns, _ := strings.join(cells[:], ",", context.temp_allocator)
 		clear(&cells)
 		append(&cells, ..strings.split(columns, ",", context.temp_allocator))
-		if len(cells) < 2 { return }
+		if len(cells) <= column { return }
 	}
 	freq = parse_number(cells[0]) or_return
-	level = parse_number(strings.trim_space(cells[1])) or_return
+	level = parse_number(strings.trim_space(cells[column])) or_return
 	return freq, level, true
 }
 

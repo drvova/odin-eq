@@ -20,6 +20,9 @@ resampling. It is experimental and has to be signed first; see `driver/README.md
 To go back to normal, set the Windows output to your headphones again. Closing EQ
 stops the audio path, so apps stay silent until you do.
 
+Or turn on *Set the Windows output automatically* in the settings. Starting EQ then does
+step 3 except for the volume, and stopping or closing it returns to the device you used before.
+
 ## Controls
 
 | Action | Input |
@@ -30,11 +33,13 @@ stops the audio path, so apps stay silent until you do.
 | Turn a band on or off | Double-click its node, or click its power icon in the list |
 | Delete a band | Right-click its node, or Delete |
 | Edit a number | Click and type (`1.2k` works), or drag up and down; Shift is finer |
+| Change several bands | Select them, then drag one, or scale all gains with **Strength** |
+| Protect bands from the mouse | The lock above the list |
 | Bypass | Space |
 | Compare with a reference | **A/B**; choose the reference beside it |
 | Set a knob or slider | Drag; Shift is finer |
 | Undo, redo | Ctrl+Z, Ctrl+Y |
-| Open, save | Ctrl+O, Ctrl+S, or drop a file on the window (.wav loads as convolution) |
+| Open, save | Ctrl+O, Ctrl+S, or drop a file on the window (.pdf loads an EQ sheet, .wav a convolution) |
 
 ## Processing
 
@@ -79,6 +84,9 @@ loud as possible; with both, AHR only catches what Auto cannot foresee. AHR also
 peaks that a DAC reconstructs between samples, so it can turn down very loud masters by
 a decibel or two even without any EQ.
 
+**Spectrum**, the bars button above the graph, shows the music after EQ and before the
+volume. The top of the graph is full scale and the bottom is -90 dB.
+
 **If a device is unplugged**, or not connected yet when the app starts, EQ waits for it
 and starts by itself once it is there.
 
@@ -97,11 +105,19 @@ Presets use the Equalizer APO / AutoEq parametric text format, with left and rig
 bands in one file. Tilt and contrast are written as shelf filters, so other apps apply
 them too. Settings decides whether the preamp includes what Auto and AHR currently apply.
 
+EQ sheets by oratory1990 open directly as PDF. Bands below 20 Hz are moved to 20 Hz.
+
+The preset menu lists the presets in one folder. *Preset folder* changes it; a folder in
+OneDrive or Dropbox shares your presets between computers.
+
 Measurements and targets are CSV or text files with frequency and level columns, shown
 as they are: compare a raw measurement with a raw target, not a compensated one.
 Measurement > Left and right measurements loads the two channels from separate files and keeps the
 level difference between them. Auto-EQ then corrects each channel on its own. Up to six
 more headphones can be shown with the same EQ applied.
+
+Measurement > Preference bounds shades a preferred range. The file has three columns:
+frequency, lower level and upper level.
 
 Save as WAV, in the preset menu, writes the precise filter together with your bands and preamp for
 Roon, HQPlayer and other convolvers: one 32-bit float file per sample rate from 44.1 to
@@ -130,5 +146,5 @@ Requires Odin and the Visual Studio 2022 C++ build tools.
   clocks, EQ resamples very slightly to keep them together.
 - The minimum delay is about 65 ms.
 - Up to 512 bands.
-- The EQ runs at the output rate. Bands close to 20 kHz therefore have a slightly
-  different shape with upsampling on than in tools that run at 48 kHz.
+- Bands sound the same at every output rate as in tools that run at 48 kHz, usually
+  within 0.1 dB. Narrow or strong bands near 20 kHz can differ by a few dB.

@@ -16,6 +16,7 @@ import "core:math"
 import "core:strings"
 import "core:sync"
 import "core:thread"
+import "core:time"
 import ma "vendor:miniaudio"
 
 import "../dsp"
@@ -70,6 +71,7 @@ Engine :: struct {
 	capture:         ma.device, // loopback source only
 	cable:           Cable, // open when the source is the Odin EQ Cable
 	playback:        ma.device, // shared mode only
+	first_playback:  time.Tick, // device thread only, once playing
 	exclusive:       Exclusive, // exclusive mode only
 
 	// Triple buffer: the UI fills `back`, swaps it into `shared`, and the render
@@ -93,12 +95,17 @@ Engine :: struct {
 	headroom:        Headroom,
 	headroom_gain:   u32, // atomic f32 bits, what `headroom` applies now
 
+	tap:             [TAP_FRAMES]f32, // the latest music after EQ as mono, a ring; see engine_tap
+	tap_pos:         u64, // atomic
+
 	input_peak:      u32, // atomic f32 bits
 	output_peak:     u32, // atomic f32 bits
 	clipped:         u32, // atomic flag
 }
 
 @(private) FRESH :: 4
+
+TAP_FRAMES :: 8192
 
 engine_init :: proc(e: ^Engine) -> (error: string) {
 	backends := [1]ma.backend{.wasapi}
@@ -175,6 +182,7 @@ engine_start :: proc(e: ^Engine, source_name, output_name: string, config: Outpu
 
 	e.running = true
 	e.stop = false
+	e.first_playback = {}
 	e.renderer = thread.create_and_start_with_data(e, render_thread)
 	if e.renderer == nil { error = "The processing thread could not be started." }
 
@@ -263,6 +271,14 @@ engine_meters :: proc(e: ^Engine) -> Meters {
 	}
 }
 
+// The latest music after EQ and before the volume, oldest first. It is at
+// the source rate: upsampled music holds nothing above that. A block written while this
+// copies can mix in, which a display does not show.
+engine_tap :: proc(e: ^Engine, out: ^[TAP_FRAMES]f64) {
+	start := sync.atomic_load(&e.tap_pos)
+	for &v, i in out { v = f64(e.tap[(start + u64(i)) % TAP_FRAMES]) }
+}
+
 // What automatic headroom currently takes away, in dB: 0 or negative.
 engine_headroom_db :: proc(e: ^Engine) -> f64 {
 	if !e.running { return 0 }
@@ -295,6 +311,7 @@ prepare :: proc(e: ^Engine, impulse: ^dsp.Impulse) {
 	headroom_init(&e.headroom, e.source_rate, e.config.factor)
 	e.headroom_gain = transmute(u32)f32(1)
 	e.input_peak, e.output_peak, e.clipped = 0, 0, 0
+	e.tap = {}
 	link_init(&e.link, e.source_rate, LATENCY_SECONDS)
 	generator_init(&e.generator, e.sample_rate)
 	dsp.processor_init(&e.processor, e.sample_rate)
@@ -365,6 +382,11 @@ render_block :: proc(e: ^Engine) {
 
 	generator_run(&e.generator, settings.tone, block)
 	dsp.processor_run(&e.processor, block)
+	for i in 0 ..< BLOCK {
+		frame := block[i * e.config.factor]
+		e.tap[(e.tap_pos + u64(i)) % TAP_FRAMES] = f32((frame[0] + frame[1]) / 2)
+	}
+	sync.atomic_store(&e.tap_pos, e.tap_pos + BLOCK)
 	monitor_run(&e.monitor, settings.monitor, e.generator.alpha, block)
 	headroom_run(&e.headroom, settings.monitor.headroom, adjusted, block)
 	sync.atomic_store(&e.headroom_gain, transmute(u32)f32(e.headroom.gain))
@@ -387,6 +409,11 @@ on_capture :: proc "c" (device: ^ma.device, _, input: rawptr, frame_count: u32) 
 on_playback :: proc "c" (device: ^ma.device, output, _: rawptr, frame_count: u32) {
 	context = runtime.default_context()
 	e := (^Engine)(device.pUserData)
+	// Windows fills its whole buffer at once when playback starts, which is more than
+	// the reserve holds. Leave that first burst silent; miniaudio has cleared it.
+	START_BURST :: 5 * time.Millisecond
+	if e.first_playback == {} { e.first_playback = time.tick_now() }
+	if time.tick_since(e.first_playback) < START_BURST { return }
 	out := ([^]Sample_Pair)(output)[:frame_count]
 	buffer: [BLOCK]dsp.Frame
 	for start := 0; start < len(out); start += BLOCK {

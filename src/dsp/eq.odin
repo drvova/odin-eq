@@ -124,7 +124,7 @@ Coeffs :: struct { g, k, m0, m1, m2: f64 }
 
 coeffs_make :: proc(b: Band, sample_rate: f64) -> Coeffs {
 	a := math.pow(10, b.gain / 40)
-	g := math.tan(math.PI * min(b.freq, 0.49 * sample_rate) / sample_rate)
+	g := math.tan(math.PI * b.freq / REFERENCE_RATE)
 	c: Coeffs
 	switch b.type {
 	case .Peak:
@@ -137,6 +137,7 @@ coeffs_make :: proc(b: Band, sample_rate: f64) -> Coeffs {
 		k := 1 / b.q
 		c = {g * math.sqrt(a), k, a * a, k * (1 - a) * a, 1 - a * a}
 	}
+	if sample_rate != REFERENCE_RATE { c = coeffs_match(c, b.freq, sample_rate) }
 	return c if b.enabled else coeffs_bypassed(c)
 }
 

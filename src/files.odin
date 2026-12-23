@@ -11,14 +11,15 @@ import rl "vendor:raylib"
 import "audio"
 import "dsp"
 
-@(private="file") PRESET_FILTER :: "Parametric EQ (*.txt)\x00*.txt\x00All files\x00*.*\x00\x00"
+@(private="file") PRESET_FILTER :: "Parametric EQ (*.txt, *.pdf)\x00*.txt;*.pdf\x00All files\x00*.*\x00\x00"
+@(private="file") SAVE_FILTER :: "Parametric EQ (*.txt)\x00*.txt\x00\x00"
 @(private="file") WAV_FILTER :: "WAV files (*.wav)\x00*.wav\x00\x00"
 @(private="file") IMPULSE_FILTER :: "Impulse response (*.wav)\x00*.wav\x00All files\x00*.*\x00\x00"
 @(private="file") CURVE_FILTER  :: "Frequency response (*.csv, *.txt)\x00*.csv;*.txt\x00All files\x00*.*\x00\x00"
 
 // Returns "" when cancelled. The result lives in the temporary allocator.
 @(private="file")
-file_dialog :: proc(save: bool, title, filter: string, extension := "txt") -> string {
+file_dialog :: proc(save: bool, title, filter: string, extension := "txt", folder := "") -> string {
 	path: [win.MAX_PATH_WIDE]u16
 	info := win.OPENFILENAMEW{
 		lStructSize = size_of(win.OPENFILENAMEW),
@@ -28,6 +29,7 @@ file_dialog :: proc(save: bool, title, filter: string, extension := "txt") -> st
 		lpstrFile   = raw_data(path[:]),
 		nMaxFile    = len(path),
 		lpstrDefExt = win.utf8_to_wstring(extension),
+		lpstrInitialDir = win.utf8_to_wstring(folder) if folder != "" else nil,
 		Flags       = (win.SAVE_FLAGS if save else win.OPEN_FLAGS) | win.OFN_NOCHANGEDIR,
 	}
 	ok := win.GetSaveFileNameW(&info) if save else win.GetOpenFileNameW(&info)
@@ -37,13 +39,21 @@ file_dialog :: proc(save: bool, title, filter: string, extension := "txt") -> st
 }
 
 open_preset :: proc() {
-	if path := file_dialog(false, "Open preset", PRESET_FILTER); path != "" { load_preset(path) }
+	if path := file_dialog(false, "Open preset", PRESET_FILTER, folder = preset_folder()); path != "" { load_preset(path) }
 }
 
 load_preset :: proc(path: string) {
 	data, err := os.read_entire_file(path, context.temp_allocator)
 	if err != nil { warn("%s could not be read.", filepath.base(path)); return }
-	state, skipped := dsp.preset_parse(string(data))
+	content, moved := string(data), 0
+	if is_pdf(path) {
+		ok: bool
+		content, moved, ok = dsp.pdf_preset(data)
+		if !ok { warn("%s is not an EQ sheet by oratory1990.", filepath.base(path)); return }
+	}
+	state, skipped := dsp.preset_parse(content)
+	// Without a preamp in the file, nothing would keep the boosts from clipping.
+	state.auto_preamp = is_pdf(path) && !strings.contains(content, "Preamp:")
 	if state.count == 0 && state.tilt == 0 && state.contrast == 0 {
 		warn("%s contains no supported EQ filters.", filepath.base(path))
 		return
@@ -51,17 +61,20 @@ load_preset :: proc(path: string) {
 	app.eq = state
 	select_band(-1)
 	name := filepath.base(path)
-	// Drop the .txt suffix for display, keep it in the file name.
-	if strings.has_suffix(name, ".txt") || strings.has_suffix(name, ".TXT") {
-		name = name[:len(name) - 4]
-	}
+	// Drop the suffix for display, keep it in the file name.
+	if strings.equal_fold(filepath.ext(name), ".txt") || is_pdf(name) { name = name[:len(name) - 4] }
 	set_string(&app.preset_name, name)
-	if skipped > 0 {
+	if moved > 0 {
+		warn("Opened %s. %d band(s) below 20 Hz were moved to 20 Hz, the lowest EQ offers.", filepath.base(path), moved)
+	} else if skipped > 0 {
 		warn("Opened %s, but %d unsupported line(s) were skipped, so it may sound different.", filepath.base(path), skipped)
 	} else {
 		note("Opened %s", filepath.base(path))
 	}
 }
+
+@(private="file")
+is_pdf :: proc(path: string) -> bool { return strings.equal_fold(filepath.ext(path), ".pdf") }
 
 // Automatic headroom's share of an exported preamp.
 @(private="file")
@@ -70,7 +83,7 @@ exported_ahr_db :: proc() -> f64 {
 }
 
 save_preset :: proc() {
-	path := file_dialog(true, "Save preset", PRESET_FILTER)
+	path := file_dialog(true, "Save preset", SAVE_FILTER, folder = preset_folder())
 	if path == "" { return }
 	// `eq.preamp` is the last manual value; `preamp_db` is what Auto applies now.
 	preamp := app.eq.preamp if app.export_without_headroom else app.preamp_db + exported_ahr_db()
@@ -81,6 +94,7 @@ save_preset :: proc() {
 		name = name[:len(name) - 4]
 	}
 	set_string(&app.preset_name, name)
+	library_refresh()
 	note("Saved %s", filepath.base(path))
 }
 
@@ -92,6 +106,23 @@ open_target :: proc() {
 	if path := file_dialog(false, "Open target", CURVE_FILTER); path != "" && load_curve(&app.target, path) {
 		set_string(&app.target_name, filepath.stem(path))
 	}
+}
+
+open_bounds :: proc() {
+	path := file_dialog(false, "Open preference bounds", CURVE_FILTER)
+	if path == "" { return }
+	data, err := os.read_entire_file(path, context.temp_allocator)
+	if err != nil { warn("%s could not be read.", filepath.base(path)); return }
+	bounds, ok := dsp.curve_parse_bounds(string(data))
+	if !ok { warn("%s needs three columns: frequency, lower level and upper level.", filepath.base(path)); return }
+	unload_bounds()
+	app.bounds = bounds
+	note("Loaded %s", filepath.base(path))
+}
+
+unload_bounds :: proc() {
+	for &curve in app.bounds { delete(curve); curve = nil }
+	app.bounds_offset = 0
 }
 
 open_overlay :: proc() {
@@ -228,7 +259,7 @@ select_filter :: proc(number: int) {
 	impulse_changed()
 }
 
-// A dropped .wav is an impulse response and a .csv a measurement. A dropped .txt is a preset if it parses as one.
+// A dropped .wav is an impulse response and a .csv a measurement. A dropped .pdf is a preset, and so is a .txt if it parses as one.
 handle_dropped_files :: proc() {
 	if !rl.IsFileDropped() { return }
 	files := rl.LoadDroppedFiles()
@@ -236,6 +267,7 @@ handle_dropped_files :: proc() {
 	for path in files.paths[:files.count] {
 		p := string(path)
 		if strings.equal_fold(filepath.ext(p), ".wav") { load_impulse(p); continue }
+		if is_pdf(p) { load_preset(p); continue }
 		data, _ := os.read_entire_file(p, context.temp_allocator)
 		if state, _ := dsp.preset_parse(string(data)); state.count > 0 { load_preset(p) } else { load_measurement(p) }
 	}
@@ -258,9 +290,12 @@ Session :: struct {
 	channel:        int,
 	precise:        bool, // `impulse` is our own filter, kept next to this file
 	export_without_headroom: bool,
+	spectrum:       bool,
+	route:          bool,
+	route_back:     string,
+	preset_dir:     string,
 }
 
-@(private="file")
 session_path :: proc(name: string) -> (path: string, ok: bool) {
 	root, err := os.user_config_dir(context.temp_allocator, roaming = true)
 	if err != nil { return "", false }
@@ -326,6 +361,10 @@ session_save :: proc(only_changes := false) {
 		channel     = int(app.channel),
 		precise     = app.precise,
 		export_without_headroom = app.export_without_headroom,
+		spectrum    = app.spectrum,
+		route       = app.route,
+		route_back  = app.route_back,
+		preset_dir  = app.preset_dir,
 	}
 	data, err := json.marshal(session, {pretty = true}, context.temp_allocator)
 	eq := dsp.preset_format(&app.eq, app.eq.preamp, context.temp_allocator)
@@ -374,6 +413,9 @@ session_load :: proc() -> (resume: bool) {
 	if app.monitor.feed_db == 0 { app.monitor.feed_db = -9.5 }
 	if session.channel >= 0 && session.channel < len(dsp.Channel) { app.channel = dsp.Channel(session.channel) }
 	app.export_without_headroom = session.export_without_headroom
+	app.spectrum, app.route = session.spectrum, session.route
+	set_string(&app.route_back, session.route_back)
+	set_string(&app.preset_dir, session.preset_dir)
 	if session.impulse != "" {
 		loaded := load_impulse(session.impulse)
 		if loaded && session.precise {

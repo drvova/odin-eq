@@ -65,7 +65,7 @@ tray_update :: proc() -> (quit: bool) {
 		window := win.HWND(rl.GetWindowHandle())
 		if win.IsIconic(window) { win.ShowWindow(window, win.SW_RESTORE) }
 		win.SetForegroundWindow(window)
-	case .Power:  if audio_wanted() { stop_audio() } else { start_audio() }
+	case .Power:  toggle_power()
 	case .Bypass: toggle_bypass()
 	case .Quit:   return true
 	}
@@ -79,6 +79,7 @@ tray_window_proc :: proc "system" (window: win.HWND, message: win.UINT, w: win.W
 		// Windows is shutting down and ends the process without returning to main.
 		if w != 0 {
 			context = runtime.default_context()
+			route_restore()
 			session_save()
 		}
 	case TRAY_MESSAGE:

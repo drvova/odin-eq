@@ -21,6 +21,8 @@ Graph :: struct {
 	last_press:   f64,
 	last_pos:     rl.Vector2,
 	all_curves:   bool,
+	strength:     f64, // percent, while the gain of a group is being scaled
+	base_gains:   [dsp.MAX_BANDS]f64, // at 100 %
 	// Drag-select
 	selecting:    bool,
 	sel_start:    rl.Vector2,
@@ -119,6 +121,7 @@ graph :: proc(plot: rl.Rectangle) {
 	graph_input(plot, card)
 	draw_grid(plot)
 	rl.BeginScissorMode(i32(plot.x), i32(plot.y), i32(plot.width), i32(plot.height))
+	draw_spectrum(plot)
 	draw_curves(plot)
 	draw_selection_overlay(plot)
 	rl.EndScissorMode()
@@ -126,15 +129,21 @@ graph :: proc(plot: rl.Rectangle) {
 	draw_crosshair(plot)
 	draw_nodes(plot)
 	draw_q_arrows(plot)
-	if app.selected >= 0 { band_card(card_area(plot), app.selected) }
+	if group_size() > 1 { group_card(card_area(plot)) } else if app.selected >= 0 { band_card(card_area(plot), app.selected) }
+}
+
+group_size :: proc() -> (count: int) {
+	for i in 0 ..< app.eq.count { if app.multi[i] { count += 1 } }
+	return
 }
 
 // Empty without a selection. Moves to the top when the band's node would be covered.
 @(private="file")
 card_area :: proc(plot: rl.Rectangle) -> rl.Rectangle {
 	if app.selected < 0 { return {} }
-	W, H, MARGIN :: 453, 121, 13
-	r := rl.Rectangle{plot.x + (plot.width - W) / 2, plot.y + plot.height - H - MARGIN, W, H}
+	H, MARGIN :: 121, 13
+	w: f32 = 268 if group_size() > 1 else 453
+	r := rl.Rectangle{plot.x + (plot.width - w) / 2, plot.y + plot.height - H - MARGIN, w, H}
 	node := node_pos(plot, app.eq.bands[app.selected])
 	if rl.CheckCollisionPointRec(node, inset(r, -Q_ARROW_OFFSET - 10, -24)) { r.y = plot.y + MARGIN }
 	return r
@@ -198,6 +207,42 @@ band_card :: proc(r: rl.Rectangle, i: int) {
 	}
 	// Last, because it invalidates `b`.
 	if icon_button({"card-delete", i}, {r.x + r.width - 30, r.y + 5, 24, 24}, .Trash, "Delete (Del)", size = 15) { remove_band(i) }
+}
+
+// The same for several bands selected together: one strength for all of their gains.
+@(private="file")
+group_card :: proc(r: rl.Rectangle) {
+	g := &app.graph
+	shadow(r, 14)
+	rounded(r, theme.card, 14)
+	outline(r, theme.border, 14)
+	text({r.x + 20, r.y + 11, 110, 28}, fmt.tprintf("%d bands", group_size()), theme.text, .Title)
+	text({r.x + 20, r.y + 40, 120, 20}, "Drag one to move all", theme.muted, .Small)
+
+	any_on := false
+	for b, i in app.eq.bands[:app.eq.count] { any_on ||= app.multi[i] && b.enabled }
+	if icon_button({"group-power", 0}, {r.x + 15, r.y + 79, 28, 28}, .Power, "Turn all off" if any_on else "Turn all on", theme.text if any_on else theme.faint) {
+		for &b, i in app.eq.bands[:app.eq.count] { if app.multi[i] { b.enabled = !any_on } }
+	}
+
+	KNOB, FIELD :: Id{"group-knob", 0}, Id{"group-value", 0}
+	if ui.active != KNOB && ui.active != FIELD && ui.edit != FIELD {
+		g.strength = 100
+		for b, i in app.eq.bands[:app.eq.count] { g.base_gains[i] = b.gain }
+	}
+	// The strongest band sets how far the group can go, so its shape is kept.
+	largest: f64
+	for i in 0 ..< app.eq.count { if app.multi[i] { largest = max(largest, abs(g.base_gains[i])) } }
+	most := min(200, 100 * dsp.GAIN_MAX / max(largest, 0.01))
+	box := rl.Rectangle{r.x + r.width - 122, r.y + 84, 88, 25}
+	text({box.x, r.y + 8, box.width, 20}, "STRENGTH", theme.muted, .Label, .Center)
+	changed := knob(KNOB, {box.x + 44, r.y + 54}, 22, &g.strength, 0, most, 0, .Linear, theme.accent)
+	changed |= number_field(FIELD, box, &g.strength, 0, most, .Percent)
+	if changed {
+		for &b, i in app.eq.bands[:app.eq.count] { if app.multi[i] { b.gain = g.base_gains[i] * g.strength / 100 } }
+	}
+	// Last, because it ends the selection.
+	if icon_button({"group-trash", 0}, {r.x + 50, r.y + 79, 28, 28}, .Trash, "Delete all (Del)") { delete_selection() }
 }
 
 // Labels under the selected band's own readout fade so the two never collide.
@@ -311,6 +356,13 @@ fill_curve :: proc(points: []rl.Vector2, base: f32, color: rl.Color, near, far: 
 	rlgl.SetTexture(0)
 }
 
+// The filter in use for a band. Making one can take a while at rates other than 48 kHz.
+@(private="file")
+band_coeffs :: proc(b: dsp.Band, sample_rate: f64) -> dsp.Coeffs {
+	for lane in app.program.stages { if c := lane[b.slot]; c.g != 0 { return c } }
+	return dsp.coeffs_make(b, sample_rate)
+}
+
 @(private="file")
 draw_curves :: proc(plot: rl.Rectangle) {
 	count := clamp(int(plot.width / 2), 2, MAX_POINTS)
@@ -321,6 +373,23 @@ draw_curves :: proc(plot: rl.Rectangle) {
 		return x, graph_freq(plot, x)
 	}
 	points: [MAX_POINTS]rl.Vector2
+
+	// Preference bounds, behind everything else
+	if app.bounds[0] != nil {
+		edges: [2][MAX_POINTS]rl.Vector2
+		for curve, edge in app.bounds {
+			for i in 0 ..< count {
+				x, f := at(plot, i, count)
+				edges[edge][i] = {x, graph_y(plot, dsp.curve_at(curve, f) + app.bounds_offset)}
+			}
+		}
+		for i in 1 ..< count {
+			low, high := edges[0][i], edges[1][i]
+			rl.DrawRectangleRec({edges[0][i - 1].x, high.y, low.x - edges[0][i - 1].x, max(low.y - high.y, 0)}, fade(theme.muted, 0.16))
+		}
+		for &edge in edges { rl.DrawSplineLinear(raw_data(edge[:]), i32(count), 1.2, fade(theme.muted, 0.6)) }
+	}
+
 	measured := [2]dsp.Curve{app.measurement, app.right if app.right != nil else app.measurement}
 
 	// Each band's own effect; the selected one is always shown.
@@ -329,7 +398,7 @@ draw_curves :: proc(plot: rl.Rectangle) {
 		selected := bi == app.selected
 		if !selected && (!app.graph.all_curves || !b.enabled) { continue }
 		color := band_color(b) if b.enabled else theme.faint
-		for db, i in filter_curve(&current_curves, b.slot, dsp.coeffs_make(b, fs), count, fs) {
+		for db, i in filter_curve(&current_curves, b.slot, band_coeffs(b, fs), count, fs) {
 			x, _ := at(plot, i, count)
 			points[i] = {x, graph_y(plot, f64(db))}
 		}

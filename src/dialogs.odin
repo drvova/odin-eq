@@ -2,13 +2,14 @@ package main
 
 import "core:fmt"
 import "core:path/filepath"
+import "core:strings"
 import rl "vendor:raylib"
 
 import "audio"
 import "dsp"
 
 draw_engine_dialog :: proc(w, h: f32) {
-	r := dialog_frame("Engine", w, h, 560, 268)
+	r := dialog_frame("Engine", w, h, 560, 292)
 	y := r.y + 56
 	line :: proc(r: rl.Rectangle, y: ^f32, s: string, color: rl.Color) {
 		text_fitted({r.x + 20, y^, r.width - 40, 22}, s, color, .Small)
@@ -25,6 +26,9 @@ draw_engine_dialog :: proc(w, h: f32) {
 			line(r, &y, fmt.tprintf("·  Resume playback in %s, or close it.", name), theme.text)
 		} else {
 			line(r, &y, fmt.tprintf("·  Close %s, or set it to play to another device.", name), theme.text)
+		}
+		if strings.contains(strings.to_lower(name, context.temp_allocator), "tidal") {
+			line(r, &y, "In TIDAL, also turn off volume normalization; it can change the level after a pause.", theme.text)
 		}
 		line(r, &y, "EQ continues by itself within a few seconds.", theme.muted)
 	} else {

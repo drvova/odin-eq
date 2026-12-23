@@ -2,6 +2,7 @@ package main
 
 import "core:fmt"
 import "core:math"
+import "core:slice"
 import "core:strings"
 import win "core:sys/windows"
 import rl "vendor:raylib"
@@ -63,6 +64,12 @@ App :: struct {
 	dialog:          Dialog,
 	light:           bool,
 	list_hidden:     bool,
+	locked:          bool, // the graph and the list cannot change bands
+	spectrum:        bool,
+	route:           bool, // set the Windows output while running; see routing.odin
+	route_back:      string, // owned; the Windows output to return to, "" when unchanged
+	preset_dir:      string, // owned; "" for the default folder
+	library:         [dynamic]string, // owned names of the presets in that folder
 	preset_name:     string, // owned; display only
 	marks:           [2]f64, // tone frequencies marking a peak or dip; 0 when unset
 	filters:         [dynamic]Filter, // kept until exit, because undo can return to any of them
@@ -75,6 +82,8 @@ App :: struct {
 	overlays:        [dynamic]Overlay,
 	import_paths:    [2]string, // owned; files chosen in the left/right import dialog
 	target:          dsp.Curve,
+	bounds:          [2]dsp.Curve, // lower and upper edge of a preferred range, or nil
+	bounds_offset:   f64, // dB, as shown
 	measurement_name, target_name: string, // owned
 	fit_limit:       f64,
 	fit_bands:       f64,
@@ -154,8 +163,11 @@ main :: proc() {
 	query_capabilities()
 	append(&app.history, Edit{app.eq, app.filter})
 	compile()
-	if resume { start_audio() }
+	// After a crash the Windows output may still be the captured device.
+	if resume { start_audio() } else { route_restore() }
+	library_refresh()
 	defer session_save()
+	defer route_restore()
 	tray_init()
 	defer tray_destroy()
 
@@ -216,9 +228,15 @@ draw :: proc() {
 	if app.tone_open { base -= TONE_HEIGHT }
 
 	plot := rl.Rectangle{46, TOP + HEADER, main_width - 72, base - TOP - HEADER - 41}
+	before := app.eq
 	graph(plot)
-	graph_header({0, TOP, main_width, HEADER}, plot)
 	if !app.list_hidden { band_list({main_width, TOP, SIDE, base - TOP}) }
+	if app.locked && app.eq != before {
+		app.eq = before
+		if app.selected >= app.eq.count { select_band(-1) }
+		note("Bands are locked. Click the lock above the list to change them.")
+	}
+	graph_header({0, TOP, main_width, HEADER}, plot)
 	if app.tone_open { tone_row({0, base, w, TONE_HEIGHT}) }
 	bottom_dock({0, h - DOCK - STATUS, w, DOCK})
 	status_bar({0, h - STATUS, w, STATUS})
@@ -287,7 +305,14 @@ select_all :: proc() {
 	if app.eq.count > 0 && app.selected < 0 { app.selected = 0 }
 }
 
+// By frequency. Each band keeps its slot, and with it its colour and its sound.
+sort_bands :: proc() {
+	slice.stable_sort_by(app.eq.bands[:app.eq.count], proc(a, b: dsp.Band) -> bool { return a.freq < b.freq })
+	select_band(-1)
+}
+
 delete_selection :: proc() {
+	if app.locked { return }
 	any_marked := false
 	for i in 0 ..< app.eq.count { if app.multi[i] { any_marked = true; break } }
 	if !any_marked {
@@ -416,6 +441,7 @@ start_audio :: proc() {
 	}
 	block_clear()
 	revision += 1
+	route_apply()
 }
 
 stop_audio :: proc() {

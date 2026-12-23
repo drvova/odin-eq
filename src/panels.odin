@@ -39,8 +39,20 @@ top_bar :: proc(r: rl.Rectangle) {
 		icon({x^ + 10, y + h / 2}, glyph, theme.muted)
 		r := rl.Rectangle{x^ + 22, y, w, h}
 		if hovered(r) { tooltip(tip) }
-		choice, opened := dropdown(id, r, slot^ if slot^ != "" else empty, names, color = theme.text if slot^ != "" else theme.muted)
-		if choice >= 0 && choice < len(names) { choose_device(slot, names[choice]) }
+		items := names
+		if slot == &app.output {
+			items = make([]string, len(names) + 1, context.temp_allocator)
+			copy(items, names)
+			items[len(names)] = "Turn exclusive mode off" if app.output_config.exclusive else "Turn exclusive mode on"
+		}
+		choice, opened := dropdown(id, r, slot^ if slot^ != "" else empty, items, color = theme.text if slot^ != "" else theme.muted)
+		if choice >= 0 && choice < len(names) {
+			choose_device(slot, names[choice])
+		} else if choice == len(names) && slot == &app.output {
+			config := app.output_config
+			config.exclusive, config.factor = !config.exclusive, 1
+			configure_output(config)
+		}
 		if opened { app.refresh_devices = true }
 		x^ += w + 24
 	}
@@ -53,13 +65,24 @@ top_bar :: proc(r: rl.Rectangle) {
 	divider(&x, mid)
 	draw_response_thumbnail({x, mid - 9, 46, 18})
 	x += 50
-	@(static, rodata) preset_items := []string{"Open preset…", "Save preset as…", "Save as WAV…", "Start over"}
-	choice, _ := dropdown({"preset", 0}, {x, y, field, h}, app.preset_name if app.preset_name != "" else "No preset", preset_items)
+	@(static, rodata) preset_actions := []string{"Open preset…", "Save preset as…", "Save as WAV…", "Start over", "Preset folder…"}
+	LISTED :: 14 // what fits below the actions at the smallest window height
+	preset_items := make([dynamic]string, context.temp_allocator)
+	append(&preset_items, ..preset_actions)
+	append(&preset_items, ..app.library[:min(len(app.library), LISTED)])
+	if len(app.library) > LISTED { append(&preset_items, fmt.tprintf("%d more…", len(app.library) - LISTED)) }
+	choice, opened := dropdown({"preset", 0}, {x, y, field, h}, app.preset_name if app.preset_name != "" else "No preset", preset_items[:])
+	if opened { library_refresh() }
 	switch choice {
+	case -1:
 	case 0: open_preset()
 	case 1: save_preset()
 	case 2: save_precise_wav()
 	case 3: reset_eq()
+	case 4: choose_preset_folder()
+	case:
+		index := choice - len(preset_actions)
+		if index < min(len(app.library), LISTED) { library_load(index) } else { open_preset() }
 	}
 	x += field
 	if icon_button({"save", 0}, {x, mid - 14, 28, 28}, .Save, "Save preset (Ctrl+S)", theme.accent) { save_preset() }
@@ -76,7 +99,7 @@ top_bar :: proc(r: rl.Rectangle) {
 	x += 76
 
 	divider(&x, mid)
-	@(static, rodata) imports := []string{"Measurement…", "Left and right measurements…", "Headphone to compare…", "Target…", "Convolution…"}
+	@(static, rodata) imports := []string{"Measurement…", "Left and right measurements…", "Headphone to compare…", "Target…", "Preference bounds…", "Convolution…"}
 	load := rl.Rectangle{x, y, 142, h}
 	picked, _, hot := menu({"import", 0}, load, imports)
 	if hot { rounded(load, fade(theme.muted, 0.1)) }
@@ -88,7 +111,8 @@ top_bar :: proc(r: rl.Rectangle) {
 	case 1: app.dialog = .Stereo_Import
 	case 2: open_overlay()
 	case 3: open_target()
-	case 4: open_impulse()
+	case 4: open_bounds()
+	case 5: open_impulse()
 	}
 	x += 146
 	if icon_button({"refresh", 0}, {x, mid - 14, 28, 28}, .Refresh, "Refresh devices") { app.refresh_devices = true }
@@ -112,7 +136,7 @@ top_bar :: proc(r: rl.Rectangle) {
 	x -= 34
 	running := audio_wanted()
 	if icon_button({"power", 0}, {x, mid - 14, 28, 28}, .Power, "Stop" if running else "Start", theme.warn if app.block.active || app.block.waiting else (theme.good if running else theme.muted)) {
-		if running { stop_audio() } else { start_audio() }
+		toggle_power()
 	}
 	x -= 34
 	if icon_button({"theme", 0}, {x, mid - 14, 28, 28}, .Sun if app.light else .Moon, "Switch theme (L)") { cycle_theme() }
@@ -195,6 +219,13 @@ graph_header :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 	if icon_button({"all-curves", 0}, {right, mid - 14, 28, 28}, .Curves, "Show each band's curve", theme.accent if app.graph.all_curves else theme.muted) {
 		app.graph.all_curves = !app.graph.all_curves
 	}
+	right -= 34
+	bars := rl.Rectangle{right, mid - 14, 28, 28}
+	if hovered(bars) { rounded(bars, fade(theme.muted, 0.12)); tooltip("Show the spectrum of what is playing") }
+	if clicked({"spectrum", 0}, bars) { app.spectrum = !app.spectrum }
+	for height, i in ([4]f32{6, 13, 9, 15}) {
+		rl.DrawRectangleRec({bars.x + 7 + f32(i) * 4, mid + 7 - height, 2, height}, theme.accent if app.spectrum else theme.muted)
+	}
 
 	// Target, centred in the space between.
 	loaded := app.target != nil
@@ -237,6 +268,14 @@ legend :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 		rule(x, r.y, r.y + r.height)
 		x += 16
 		entry(&x, r, "Original L, R" if app.right != nil else "Original", theme.original)
+	}
+	if app.bounds[0] != nil {
+		text({x, r.y, 60, r.height}, "Bounds")
+		x += text_width("Bounds") + 8
+		number_field({"bounds-offset", 0}, {x, r.y, 66, r.height}, &app.bounds_offset, -dsp.GAIN_MAX, dsp.GAIN_MAX, .Decibels)
+		x += 70
+		if icon_button({"bounds-clear", 0}, {x, mid - 11, 22, 22}, .Close, "Remove bounds", size = 14) { unload_bounds() }
+		x += 34
 	}
 	if len(app.overlays) > 0 {
 		label := fmt.tprintf("Compared: %d", len(app.overlays))
@@ -310,6 +349,23 @@ band_list :: proc(r: rl.Rectangle) {
 	icon({add.x + 15, add.y + 15}, .Plus, theme.accent, 14)
 	text({add.x + 30, add.y, 40, 30}, "Add")
 	if clicked({"add", 0}, add) { add_band(1000, 0) }
+
+	sort := rl.Rectangle{add.x - 32, add.y + 1, 28, 28}
+	if hovered(sort) { rounded(sort, fade(theme.muted, 0.12)); tooltip("Sort by frequency") }
+	if clicked({"sort", 0}, sort) { sort_bands() }
+	for side in ([2]f32{-1, 1}) {
+		centre := rl.Vector2{sort.x + 14 + side * 3.5, sort.y + 14}
+		rl.DrawLineEx(centre - {0, 6}, centre + {0, 6}, 1.5, theme.muted)
+		for wing in ([2]f32{-3, 3}) { rl.DrawLineEx(centre + {0, side * 6}, centre + {wing, side * 3}, 1.5, theme.muted) }
+	}
+
+	lock := rl.Rectangle{sort.x - 30, add.y + 1, 28, 28}
+	if hovered(lock) { rounded(lock, fade(theme.muted, 0.12)); tooltip("Unlock the bands" if app.locked else "Lock the bands against changes by mouse") }
+	if clicked({"lock", 0}, lock) { app.locked = !app.locked }
+	tint := theme.accent if app.locked else theme.muted
+	hinge := rl.Vector2{lock.x + (14 if app.locked else 18), lock.y + 12}
+	rl.DrawRing(hinge, 3, 4.5, 180, 360, 16, tint)
+	rounded({lock.x + 8, lock.y + 13, 12, 8}, tint, 1.5)
 
 	for column in ([4]struct { x: f32, label: string }{{53, "CH"}, {130, "Hz"}, {194, "dB"}, {248, "Q"}}) {
 		text({r.x + column.x - 20, r.y + 52, 40, 20}, column.label, theme.muted, .Small, .Center)

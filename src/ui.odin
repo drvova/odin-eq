@@ -456,7 +456,7 @@ ruler :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, tint: rl.Color,
 
 // ---- Number field: drag to adjust, click to type ----
 
-Number_Format :: enum { Hertz, Decibels, Plain, Signed_DB, Octave_Slope }
+Number_Format :: enum { Hertz, Decibels, Plain, Percent, Signed_DB, Octave_Slope }
 
 format_number :: proc(v: f64, format: Number_Format) -> string {
 	switch format {
@@ -472,6 +472,8 @@ format_number :: proc(v: f64, format: Number_Format) -> string {
 		return fmt.tprintf("%s%.2f dB", "+" if shown > 0 else "−", abs(shown))
 	case .Plain:
 		return fmt.tprintf("%.2f", v)
+	case .Percent:
+		return fmt.tprintf("%.0f %%", v)
 	case .Octave_Slope:
 		shown := math.round(v * 100) / 100
 		if shown == 0 { return "0.00 dB/oct" }
@@ -648,7 +650,8 @@ menu_draw :: proc() {
 	ROW :: 32
 	a := ui.menu.anchor
 	width := a.width
-	for item in ui.menu.items { width = max(width, text_width(item) + 32) }
+	WIDEST :: 480 // file names can be longer than the window
+	for item in ui.menu.items { width = max(width, min(text_width(item) + 32, WIDEST)) }
 	x := a.x + (a.width - width if ui.menu.right_aligned else 0)
 	r := rl.Rectangle{clamp(x, 4, ui.width - width - 4), a.y + a.height + 4, width, f32(len(ui.menu.items)) * ROW + 8}
 	if r.y + r.height > ui.height { r.y = a.y - 4 - r.height }
@@ -725,7 +728,7 @@ draw_crossfeed_dialog :: proc(w, h: f32) {
 // Everything about playback that is set once and then left alone.
 @(private="file")
 draw_settings_dialog :: proc(w, h: f32) {
-	r := dialog_frame("Settings", w, h, 460, 340)
+	r := dialog_frame("Settings", w, h, 460, 402)
 	x, y, width := r.x + 20, r.y + 58, r.width - 40
 	exclusive := app.output_config.exclusive
 	if toggle({"exclusive", 0}, {x, y, width, 30}, &exclusive, "Exclusive mode") {
@@ -744,6 +747,12 @@ draw_settings_dialog :: proc(w, h: f32) {
 		configure_output(config)
 	}
 	y += 46
+	if toggle({"route", 0}, {x, y, width, 30}, &app.route, "Set the Windows output automatically") {
+		if app.route { route_apply() } else { route_restore() }
+	}
+	y += 28
+	text({x, y, width, 18}, "Sends apps to EQ while it runs, and back to your device afterwards.", theme.muted, .Small)
+	y += 34
 	toggle({"mono", 0}, {x, y, width, 30}, &app.monitor.mono, "Mono")
 	y += 36
 	toggle({"invert", 0}, {x, y, width, 30}, &app.monitor.invert, "Invert polarity")
