@@ -116,6 +116,11 @@ Send `/eq/volume` with a level in dB, or the name of an action: `/eq/mute`, `/eq
 `/eq/bypass`, `/eq/compare` and `/eq/power` with 1 or 0, or without a value to change over;
 `/eq/volume_up`, `/eq/volume_down`, `/eq/volume_1` to `_3`, `/eq/output_a` to `_c` and `/eq/show`.
 
+**Phone remote**: turn it on under Settings > Phone, then scan the code with a phone on the same
+network. It shows the volume, outputs, switches and loudness; there is nothing to install. The code
+holds a key, and *New code* shuts out every phone that has the old one. The connection is not
+encrypted, so use it on your own network only.
+
 **Delay** in the settings holds the left or right speaker back when one stands closer.
 
 **Dim** turns the volume down for a moment, by 20 dB unless you change that in the settings.
@@ -199,7 +204,7 @@ The version number is in `src/eq.rc`.
 ## Layout
 
 - `src/dsp`: filters, FFT convolution, upsampling, presets, curves. No device or UI code.
-- `src/remote`: reads MIDI and OSC messages.
+- `src/remote`: reads MIDI, OSC and web requests, and makes the QR code.
 - `src/audio`: capture, clock correction, shared and exclusive output, tone generator.
 - `driver`: the optional virtual output device (C++, Windows Driver Kit).
 - `src`: application state and interface (raylib). `install.odin` and `wizard.odin` are the

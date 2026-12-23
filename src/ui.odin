@@ -1405,6 +1405,7 @@ draw_dialog :: proc(w, h: f32) {
 	case .Replace_WAV:    draw_replace_wav_dialog(w, h)
 	case .Mixer:          draw_mixer_dialog(w, h)
 	case .Hot_Keys:       draw_hot_keys_dialog(w, h)
+	case .Phone:          draw_phone_dialog(w, h)
 	}
 }
 
@@ -1457,7 +1458,7 @@ section :: proc(r: rl.Rectangle, title: string) {
 // Everything about playback that is set once and then left alone.
 @(private="file")
 draw_settings_dialog :: proc(w, h: f32) {
-	r := dialog_frame("Settings", w, h, 460, 524)
+	r := dialog_frame("Settings", w, h, 556, 524)
 	x, y, width := r.x + 20, r.y + 48, r.width - 40
 	section({x, y, width, 28}, "Devices")
 	y += 32
@@ -1506,5 +1507,6 @@ draw_settings_dialog :: proc(w, h: f32) {
 	y = r.y + r.height - 52
 	if button({"settings-crossfeed", 0}, {x, y, 120, 36}, "Crossfeed…") { app.dialog = .Crossfeed }
 	if button({"settings-shortcuts", 0}, {x + 128, y, 120, 36}, "Shortcuts…") { app.dialog = .Shortcuts }
+	if button({"settings-phone", 0}, {x + 256, y, 120, 36}, "Phone…") { app.dialog = .Phone }
 	if primary_button({"settings-close", 0}, {r.x + r.width - 140, y, 120, 36}, "Done") { app.dialog = .None }
 }

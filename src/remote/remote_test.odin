@@ -68,3 +68,45 @@ osc_survives_broken_packets :: proc(t: ^testing.T) {
 		testing.expect(t, count <= len(m))
 	}
 }
+
+@(test)
+http_requests_are_read :: proc(t: ^testing.T) {
+	whole := "POST /do?action=volume&db=-12.5 HTTP/1.1\r\nHost: x\r\nx-key: ABC\r\n\r\n"
+	r, status := http_parse(transmute([]byte)whole)
+	testing.expect(t, status == .Ok && r == {"POST", "/do", "action=volume&db=-12.5", "ABC"})
+	db, ok := query_number(r.query, "db")
+	testing.expect(t, ok && db == -12.5)
+	for bad in ([]string{"a=nan", "a=inf", "a=", "b=1", ""}) {
+		_, ok = query_number(bad, "a")
+		testing.expect(t, !ok, bad)
+	}
+	for i in 0 ..< len(whole) {
+		_, status = http_parse(transmute([]byte)whole[:i])
+		testing.expect_value(t, status, Http_Status.Incomplete)
+	}
+	testing.expect(t, key_matches("ABC", "ABC") && !key_matches("ABD", "ABC") && !key_matches("AB", "ABC") && !key_matches("", ""))
+}
+
+@(test)
+http_survives_broken_requests :: proc(t: ^testing.T) {
+	odd := " \r\n:?/=&AH1\x00"
+	whole := "GET /state?a=1 HTTP/1.1\r\nX-Key: A\r\n:\r\nb\r\n\r\n"
+	data := make([]byte, len(whole)); defer delete(data)
+	for _ in 0 ..< 200_000 {
+		copy(data, whole)
+		for _ in 0 ..< rand.int_max(5) { data[rand.int_max(len(data))] = odd[rand.int_max(len(odd))] }
+		r, status := http_parse(data)
+		if status == .Ok { query_number(r.query, "a") }
+	}
+}
+
+@(test)
+qr_takes_what_fits :: proc(t: ^testing.T) {
+	_, ok := qr_encode("http://255.255.255.255:65535/#ABCDEFGHIJKLMNOP")
+	testing.expect(t, ok)
+	long: [QR_TEXT + 1]byte
+	_, ok = qr_encode(string(long[:]))
+	testing.expect(t, !ok)
+	_, ok = qr_encode(string(long[:QR_TEXT]))
+	testing.expect(t, ok)
+}

@@ -35,13 +35,13 @@ foreign winmm {
 	midiInClose :: proc(input: Midi_Input) -> u32 ---
 }
 
-@(default_calling_convention="system", private="file")
+@(default_calling_convention="system")
 foreign winsock {
 	WSAAsyncSelect :: proc(socket: win.SOCKET, window: win.HWND, message: u32, events: i32) -> i32 ---
 }
 
 @(private="file") MM_MIM_DATA :: 0x3C3
-@(private="file") OSC_MESSAGE :: win.WM_APP + 2
+NETWORK_MESSAGE :: win.WM_APP + 2
 
 Osc_Access :: enum { Off, This_PC, Network }
 OSC_PORT :: 9000 // until the user sets another
@@ -81,8 +81,8 @@ remote_window_proc :: proc "system" (window: win.HWND, message: win.UINT, w: win
 		LIMIT :: 4096 // a fault in a controller must not fill the memory
 		if len(control.arrived) < LIMIT { append(&control.arrived, u32(l)) }
 		return 0
-	case OSC_MESSAGE:
-		return 0 // the main loop reads the socket
+	case NETWORK_MESSAGE:
+		return 0 // the main loop reads the sockets
 	}
 	return win.DefSubclassProc(window, message, w, l)
 }
@@ -197,7 +197,7 @@ osc_open :: proc() {
 	if err == nil {
 		control.socket = socket
 		FD_READ :: 1
-		if net.bind(socket, {address, int(app.osc.port)}) == nil && WSAAsyncSelect(win.SOCKET(socket), win.HWND(rl.GetWindowHandle()), OSC_MESSAGE, FD_READ) == 0 { return }
+		if net.bind(socket, {address, int(app.osc.port)}) == nil && WSAAsyncSelect(win.SOCKET(socket), win.HWND(rl.GetWindowHandle()), NETWORK_MESSAGE, FD_READ) == 0 { return }
 		net.close(socket)
 		control.socket = 0
 	}
@@ -231,18 +231,20 @@ osc_receive :: proc() -> (acted: bool) {
 osc_act :: proc(m: remote.Osc_Message) -> bool {
 	PREFIX :: "/eq/"
 	if !strings.has_prefix(m.address, PREFIX) { return false }
-	for action in Action {
-		if !strings.equal_fold(m.address[len(PREFIX):], fmt.tprint(action)) { continue }
-		switch {
-		case action == .Volume:
-			if !m.has_value { return false }
-			app.volume_db = clamp(m.value, -80, 0)
-		case !m.has_value: perform(action)
-		case:              perform(action, m.value > 0.5)
-		}
-		return true
+	action := action_named(m.address[len(PREFIX):]) or_return
+	switch {
+	case action == .Volume:
+		if !m.has_value { return false }
+		app.volume_db = clamp(m.value, -80, 0)
+	case !m.has_value: perform(action)
+	case:              perform(action, m.value > 0.5)
 	}
-	return false
+	return true
+}
+
+action_named :: proc(name: string) -> (action: Action, ok: bool) {
+	for a in Action { if strings.equal_fold(name, fmt.tprint(a)) { return a, true } }
+	return
 }
 
 // ---- Dialog ----

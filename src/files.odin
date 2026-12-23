@@ -443,6 +443,7 @@ Session :: struct {
 	hot_keys:       []Saved_Hot_Key,
 	midi:           []Saved_Midi,
 	osc:            Osc_Config,
+	phone:          Phone,
 	light:          bool,
 	channel:        int,
 	export_without_headroom: bool,
@@ -622,7 +623,7 @@ session_save :: proc(only_changes := false) {
 	for control, action in app.midi {
 		if control.kind != .None { append(&midi, Saved_Midi{action = fmt.tprint(action), kind = control.kind, channel = control.channel, number = control.number}) }
 	}
-	session.midi, session.osc = midi[:], app.osc
+	session.midi, session.osc, session.phone = midi[:], app.osc, app.phone
 	data, err := json.marshal(session, {pretty = true}, context.temp_allocator)
 	eq := dsp.preset_format(&app.eq, app.eq.preamp, context.temp_allocator)
 	if only_changes && string(data) == saved.settings && eq == saved.eq { return }
@@ -673,6 +674,8 @@ session_load :: proc() -> (resume: bool) {
 	for s in session.hot_keys {
 		if action, known := reflect.enum_from_name(Action, s.action); known && usable({s.key, s.modifiers}) { app.hot_keys[action] = {s.key, s.modifiers} }
 	}
+	app.phone.on = session.phone.on
+	set_string(&app.phone.key, session.phone.key)
 	for s in session.midi {
 		if action, known := reflect.enum_from_name(Action, s.action); known && (s.kind == .Note || s.kind == .Controller) { app.midi[action] = {s.kind, s.channel, s.number} }
 	}

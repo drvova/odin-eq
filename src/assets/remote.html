@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>Odin EQ</title>
+<style>
+:root { --bg:#111214; --card:#26272b; --edge:#3b3c42; --well:#0c0d0f; --text:#ececef; --muted:#a3a4ab; --on:#5fd3a7; --on-bg:#1f4a3d; --warn:#ffd36e; --warn-bg:#4d421f; --bad:#ff7d73; --bad-bg:#552826; }
+@media (prefers-color-scheme: light) { :root { --bg:#dfe2e6; --card:#f6f7f9; --edge:#c3c8cf; --well:#d3d7dc; --text:#1c1f24; --muted:#58606b; --on:#0b664b; --on-bg:#c9e5da; --warn:#775500; --warn-bg:#f0e2b6; --bad:#a62a22; --bad-bg:#f3d2cf; } }
+* { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+body { margin:0; background:var(--bg); color:var(--text); font:500 16px/1.3 system-ui,sans-serif; -webkit-user-select:none; user-select:none; }
+main { max-width:460px; margin:auto; padding:max(16px,env(safe-area-inset-top)) 16px max(20px,env(safe-area-inset-bottom)); display:grid; gap:12px; }
+header { display:flex; justify-content:space-between; align-items:center; gap:12px; min-height:44px; }
+h1 { font-size:20px; margin:0; }
+#device { color:var(--muted); font-size:14px; overflow-wrap:anywhere; }
+section { background:var(--card); border:1px solid var(--edge); border-radius:14px; padding:14px; display:grid; gap:12px; }
+.row { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:8px; }
+button { font:inherit; color:var(--text); min-height:52px; padding:6px 4px; border:1px solid var(--edge); border-radius:10px; background:var(--bg); touch-action:manipulation; }
+button:active { filter:brightness(1.25); }
+button:focus-visible, #fader:focus-visible { outline:3px solid var(--on); outline-offset:2px; }
+button[aria-pressed=true] { color:var(--on); background:var(--on-bg); border-color:var(--on); }
+button.warn[aria-pressed=true] { color:var(--warn); background:var(--warn-bg); border-color:var(--warn); }
+button.bad[aria-pressed=true] { color:var(--bad); background:var(--bad-bg); border-color:var(--bad); }
+#db { font-size:44px; font-weight:600; text-align:center; font-variant-numeric:tabular-nums; }
+#fader { position:relative; height:64px; border-radius:12px; background:var(--well); border:1px solid var(--edge); overflow:hidden; touch-action:none; cursor:ew-resize; }
+#fill { position:absolute; inset:0 auto 0 0; background:var(--on-bg); border-right:4px solid var(--on); }
+#meter { height:8px; border-radius:4px; background:var(--well); overflow:hidden; }
+#level { height:100%; width:0; background:var(--on); }
+dl { margin:0; display:grid; grid-template-columns:repeat(4,1fr); gap:8px; text-align:center; }
+dt { color:var(--muted); font-size:12px; } dd { margin:0; font-variant-numeric:tabular-nums; }
+#lost { color:var(--warn); text-align:center; min-height:21px; }
+.off section { opacity:.45; pointer-events:none; }
+</style>
+</head>
+<body>
+<main id="main" class="off">
+<header><div><h1>Odin EQ</h1><div id="device"></div></div><button id="power" style="min-width:84px" aria-pressed="false">Start</button></header>
+<div id="lost" role="status">Connecting…</div>
+<section aria-label="Volume">
+<div id="db">–</div>
+<div id="fader" role="slider" tabindex="0" aria-label="Volume" aria-valuemin="-80" aria-valuemax="0"><div id="fill"></div></div>
+<div id="meter"><div id="level"></div></div>
+<div class="row"><button data-do="volume_down" aria-label="1 dB quieter">− 1 dB</button><button data-do="volume_up" aria-label="1 dB louder">+ 1 dB</button></div>
+<div class="row" id="keys"></div>
+<div class="row"><button class="bad" data-switch="mute">Mute</button><button class="warn" data-switch="dim">Dim</button></div>
+</section>
+<section aria-label="Output"><div class="row" id="outputs"></div></section>
+<section aria-label="Listen"><div class="row" id="listen"></div>
+<div class="row"><button class="warn" data-switch="bypass">Bypass</button><button data-switch="compare">Compare B</button></div></section>
+<section aria-label="Loudness"><dl><div><dt>Short term</dt><dd id="short"></dd></div><div><dt>Integrated</dt><dd id="integrated"></dd></div><div><dt>Range</dt><dd id="range"></dd></div><div><dt>True peak</dt><dd id="peak"></dd></div></dl></section>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id), key = location.hash.slice(1);
+let state = null, dragging = null, wanted = null, sending = false, failures = 0;
+const number = v => v === null ? "–" : (v < -0.05 ? "−" : "") + Math.abs(v).toFixed(1);
+const ask = (method, path) => fetch(path, {method, headers: {"X-Key": key}, cache: "no-store", signal: AbortSignal.timeout(4000)}).then(r => {
+	if (r.status === 403) throw new Error("This code is no longer valid. Scan the one in EQ again.");
+	if (!r.ok) throw new Error("");
+	return r.json();
+});
+const lost = e => { if (++failures > 1 || e.message.startsWith("This")) { $("main").className = "off"; $("lost").textContent = e.message.startsWith("This") ? e.message : "No connection to EQ. Trying again…"; } };
+const act = query => ask("POST", "/do?" + query).then(show, lost);
+function press(b, on) { b.setAttribute("aria-pressed", on); }
+function volume(db) {
+	$("db").textContent = number(db) + " dB";
+	$("fill").style.width = Math.max(0, (db / 60 + 1) * 100) + "%";
+	$("fader").setAttribute("aria-valuenow", db.toFixed(1)); $("fader").setAttribute("aria-valuetext", number(db) + " dB");
+}
+function fill(parent, labels, make) {
+	while (parent.children.length < labels.length) { const i = parent.children.length, b = document.createElement("button"); b.onclick = () => act(make(i)); parent.append(b); }
+	labels.forEach((label, i) => { parent.children[i].textContent = label; });
+}
+function show(s) {
+	state = s; failures = 0; $("main").className = ""; $("lost").textContent = "";
+	$("device").textContent = s.device; $("power").textContent = s.running ? "Stop" : "Start"; press($("power"), s.running);
+	if (!dragging && wanted === null) volume(s.volume);
+	$("level").style.width = Math.max(0, Math.min(1, 20 * Math.log10(Math.max(s.level, 1e-6)) / 60 + 1)) * 100 + "%";
+	document.querySelectorAll("[data-switch]").forEach(b => press(b, s[b.dataset.switch]));
+	fill($("keys"), s.keys.map(k => number(k) + " dB"), i => "action=volume_" + (i + 1));
+	s.keys.forEach((k, i) => press($("keys").children[i], Math.abs(k - s.volume) < 0.05));
+	fill($("outputs"), ["Output A", "Output B", "Output C"], i => "action=output_" + "abc"[i]);
+	fill($("listen"), ["Stereo", "Mono", "Sides", "L", "R"], i => "listen=" + i);
+	[...$("outputs").children].forEach((b, i) => press(b, i === s.output));
+	[...$("listen").children].forEach((b, i) => { b.className = i ? "warn" : ""; press(b, i === s.listen); });
+	for (const id of ["short", "integrated", "range", "peak"]) $(id).textContent = number(s[id]);
+}
+// The newest level only, one request at a time.
+function send() {
+	if (sending || wanted === null) return;
+	const db = wanted; sending = true;
+	ask("POST", "/do?action=volume&db=" + db.toFixed(2)).then(s => { if (wanted === db) wanted = null; show(s); }, e => { wanted = null; lost(e); }).finally(() => { sending = false; send(); });
+}
+const to = db => { wanted = Math.min(0, Math.max(-80, db)); volume(wanted); send(); };
+// It moves from where it is, so that a touch never makes the volume jump.
+const fader = $("fader");
+fader.onpointerdown = e => { if (!state) return; fader.setPointerCapture(e.pointerId); dragging = {x: e.clientX, db: Math.max(-60, wanted ?? state.volume)}; };
+fader.onpointermove = e => { if (dragging) to(dragging.db + (e.clientX - dragging.x) / fader.clientWidth * 60); };
+fader.onpointerup = fader.onpointercancel = () => { dragging = null; };
+fader.onkeydown = e => { const step = {ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1}[e.key]; if (step && state) { e.preventDefault(); to((wanted ?? state.volume) + step); } };
+document.querySelectorAll("[data-do]").forEach(b => { b.onclick = () => act("action=" + b.dataset.do); });
+document.querySelectorAll("[data-switch]").forEach(b => { b.onclick = () => act("action=" + b.dataset.switch + "&on=" + (state[b.dataset.switch] ? 0 : 1)); });
+$("power").onclick = () => act("action=power&on=" + (state && state.running ? 0 : 1));
+(async function poll() {
+	if (!document.hidden && !sending) await ask("GET", "/state").then(s => { if (!sending) show(s); }, lost);
+	setTimeout(poll, failures ? 1500 : 250);
+})();
+</script>
+</body>
+</html>

@@ -12,7 +12,7 @@ import "audio"
 import "dsp"
 import "remote"
 
-Dialog :: enum { None, Auto_EQ, Crossfeed, Engine, Settings, Stereo_Import, Setup, Shortcuts, Replace_WAV, Mixer, Hot_Keys }
+Dialog :: enum { None, Auto_EQ, Crossfeed, Engine, Settings, Stereo_Import, Setup, Shortcuts, Replace_WAV, Mixer, Hot_Keys, Phone }
 
 // A convolution filter, loaded from a file or made by Auto-EQ.
 Filter :: struct {
@@ -79,6 +79,7 @@ App :: struct {
 	hot_keys:        [Action]Hot_Key,
 	midi:            [Action]remote.Midi_Control,
 	osc:             Osc_Config,
+	phone:           Phone,
 	mixer:           audio.Mixer, // filled only while its dialog shows
 	mixer_scroll:    f32,
 	compare:         Comparison,
@@ -216,6 +217,7 @@ run_app :: proc(minimized: bool) {
 	defer hot_keys_destroy()
 	remote_init()
 	defer remote_destroy()
+	defer phone_close()
 	if minimized { win.ShowWindow(win.HWND(rl.GetWindowHandle()), win.SW_SHOWMINNOACTIVE) }
 
 	was_focused := true
@@ -224,6 +226,7 @@ run_app :: proc(minimized: bool) {
 		if tray_update() { break }
 		hot_keys_update()
 		remote_update()
+		phone_update()
 		focused := rl.IsWindowFocused()
 		// Half the rate is plenty for the meters while the user works elsewhere.
 		rate: i32 = 60 if focused || rl.IsCursorOnScreen() else 30
