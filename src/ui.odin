@@ -915,7 +915,7 @@ lit_key :: proc(id: Id, r: rl.Rectangle, on: bool) {
 	t := lit_up(id, on)
 	if t == 0 { return }
 	emerge(t)
-	key(r, tinted(theme.accent), 6)
+	raised(r, tinted(theme.accent), FRAME_RADIUS, framed = true) // as high as a well of the same height, without a seat
 }
 
 // A borderless icon centred in `r`.

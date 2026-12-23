@@ -182,6 +182,10 @@ unload_target :: proc() {
 
 // ---- Graph toolbar ----
 
+// Where the toolbar and the readout below it end.
+@(private="file")
+header_right :: proc(plot: rl.Rectangle) -> f32 { return snap(plot.x + plot.width + 8) }
+
 graph_header :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 	// One grid for the whole row. Its sizes are whole pixels, or equal gaps would come out unequal.
 	h, gap, apart := snap(30), snap(4), snap(12)
@@ -220,16 +224,15 @@ graph_header :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 
 	// View controls, right-aligned with the plot.
 	view_button :: proc(id: Id, cell: rl.Rectangle, on: bool, tip: string) -> (pressed: bool, ink: rl.Color) {
-		rim := snap(1.5) // the dark seat around a key, so that it ends level with the wells beside it
-		lit_key(id, inset(cell, rim, rim), on)
-		if highlight(id, cell) { tooltip(tip) }
+		lit_key(id, cell, on)
+		if highlight(id, cell, FRAME_RADIUS) { tooltip(tip) }
 		return clicked(id, cell), theme.accent if on else theme.muted
 	}
-	right := snap(plot.x + plot.width + 8) - h
+	right := header_right(plot) - h
 	pressed, ink := view_button({"list", 0}, {right, y, h, h}, !app.list_hidden, "Show or hide the band list")
 	if pressed { app.list_hidden = !app.list_hidden }
 	icon({right + h / 2, mid}, .List, ink)
-	rule(right - apart / 2, mid - 9, mid + 9)
+	rule(right - (apart + 1) / 2, mid - 9, mid + 9)
 
 	width := snap(84)
 	right -= apart + width
@@ -370,7 +373,7 @@ legend :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 // The level under the pointer, or else at the selected band, before and after EQ.
 @(private="file")
 draw_readout :: proc(r: rl.Rectangle, plot: rl.Rectangle) -> (left: f32) {
-	right := plot.x + plot.width
+	right := header_right(plot)
 	left = right
 	mouse := rl.GetMousePosition()
 	freq: f64

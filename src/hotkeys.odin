@@ -227,6 +227,12 @@ hot_key_name :: proc(hot_key: Hot_Key) -> string {
 	}
 	TO_SCAN_CODE :: 4 // with 0xE0 above it for the keys of the extended block
 	scan := win.MapVirtualKeyW(key, TO_SCAN_CODE)
+	switch key { // where Windows answers with another key, mostly one of the number pad
+	case win.VK_PRIOR ..= win.VK_DOWN, win.VK_INSERT, win.VK_DELETE, win.VK_NUMLOCK: scan |= 0xE000
+	case win.VK_SNAPSHOT: scan = 0xE037
+	case win.VK_PAUSE:    scan = 0x45
+	case win.VK_BROWSER_BACK ..= win.VK_BROWSER_HOME, win.VK_LAUNCH_MAIL ..= win.VK_LAUNCH_APP2: scan = 0 // no name
+	}
 	flags := (scan & 0xFF) << 16 | (1 << 24 if scan & 0xFF00 != 0 else 0)
 	wide: [64]u16
 	if n := GetKeyNameTextW(i32(flags), raw_data(wide[:]), len(wide)); n > 0 {
