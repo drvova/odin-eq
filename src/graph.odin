@@ -191,7 +191,7 @@ group_size :: proc() -> (count: int) {
 card_area :: proc(plot: rl.Rectangle) -> rl.Rectangle {
 	if app.selected < 0 { return {} }
 	H, MARGIN :: 121, 13
-	w: f32 = 268 if group_size() > 1 else 453
+	w: f32 = 254 if group_size() > 1 else 453
 	r := rl.Rectangle{width = w, height = H}
 	if app.graph.card_moved {
 		r.x = plot.x + app.graph.card_at.x * (plot.width - w)
@@ -228,7 +228,7 @@ card_area :: proc(plot: rl.Rectangle) -> rl.Rectangle {
 		spot := place(plot, corner, w)
 		hidden := 1000 if covers(plot, spot, app.selected) else 0
 		for p in line { if rl.CheckCollisionPointRec(p, spot) { hidden += 1 } }
-		for i in 0 ..< app.eq.count { if rl.CheckCollisionPointRec(node_pos(plot, app.eq.bands[i]), spot) { hidden += 3 } }
+		for i in 0 ..< app.eq.count { if rl.CheckCollisionPointRec(node_pos(plot, app.eq.bands[i]), spot) { hidden += 30 if app.multi[i] else 3 } }
 		if hidden < least { least, g.card_corner, r = hidden, corner, spot }
 	}
 	return r
@@ -314,6 +314,7 @@ group_card :: proc(r: rl.Rectangle) {
 	shadow(r, 14)
 	rounded(r, theme.card, 14)
 	outline(r, theme.border, 14)
+	rl.DrawRectangleRec({r.x + r.width / 2 - 21, r.y, 42, 2}, theme.accent)
 	text({r.x + 20, r.y + 11, 110, 28}, fmt.tprintf("%d bands", group_size()), theme.text, .Title)
 	text({r.x + 20, r.y + 40, 120, 20}, "Drag one to move all", theme.muted, .Small)
 
@@ -332,7 +333,7 @@ group_card :: proc(r: rl.Rectangle) {
 	largest: f64
 	for i in 0 ..< app.eq.count { if app.multi[i] { largest = max(largest, abs(g.base_gains[i])) } }
 	most := min(200, 100 * dsp.GAIN_MAX / max(largest, 0.01))
-	box := rl.Rectangle{r.x + r.width - 122, r.y + 84, 88, 25}
+	box := rl.Rectangle{r.x + r.width - 108, r.y + 84, 88, 25}
 	text({box.x, r.y + 8, box.width, 20}, "STRENGTH", theme.muted, .Label, .Center)
 	changed := knob(KNOB, {box.x + 44, r.y + 54}, 22, &g.strength, 0, most, 0, .Linear, theme.accent)
 	changed |= number_field(FIELD, box, &g.strength, 0, most, .Percent)

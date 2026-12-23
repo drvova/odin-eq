@@ -137,8 +137,7 @@ top_bar :: proc(r: rl.Rectangle) {
 	running := audio_wanted()
 	power := theme.warn if app.block.active || app.block.waiting else (theme.good if running else theme.muted)
 	centre := rl.Vector2{x + 14, mid}
-	if running { for spread in ([2]f32{5, 3}) { rl.DrawCircleV(centre, 15 + spread, fade(power, 0.12)) } }
-	if round_button({"power", 0}, centre, 15, tinted(power) if running else theme.field, "Stop" if running else "Start") { toggle_power() }
+	if round_button({"power", 0}, centre, 15, running, power, "Stop" if running else "Start", glows = true) { toggle_power() }
 	icon(centre, .Power, power)
 	x -= 40
 	if icon_button({"theme", 0}, {x, mid - 14, 28, 28}, .Sun if app.light else .Moon, "Switch theme (L)") { cycle_theme() }
@@ -729,8 +728,8 @@ levels :: proc(x, y, slider: f32) {
 @(private="file")
 monitor_buttons :: proc(x, y: f32) {
 	circle :: proc(id: Id, centre: rl.Vector2, on: bool, tip: string) -> (pressed: bool, ink: rl.Color) {
-		pressed = round_button(id, centre, 18, theme.tone if on else theme.field, tip)
-		return pressed, theme.dock if on else theme.muted
+		pressed = round_button(id, centre, 18, on, theme.tone, tip)
+		return pressed, theme.tone if on else theme.muted
 	}
 	centre := rl.Vector2{x + 35, y + 37}
 	pressed, ink := circle({"tone-open", 0}, centre, app.tone_open, "Find peaks and dips with a tone (T)")
@@ -788,8 +787,8 @@ tone_row :: proc(r: rl.Rectangle) {
 	H :: 30
 
 	play := rl.Vector2{r.x + 36, r.y + r.height / 2}
-	if round_button({"tone", 0}, play, 17, theme.tone, "Stop the tone" if t.on else "Play the tone") { t.on = !t.on }
-	icon(play + {0 if t.on else 1, 0}, .Pause if t.on else .Play, theme.side)
+	if round_button({"tone", 0}, play, 17, t.on, theme.tone, "Stop the tone" if t.on else "Play the tone", glows = true) { t.on = !t.on }
+	icon(play + {0 if t.on else 1, 0}, .Pause if t.on else .Play, theme.tone)
 
 	caption :: proc(x, y, w: f32, s: string) { text({x, y, w, 24}, s, theme.muted, .Body, .Center) }
 	x := r.x + 66
@@ -896,11 +895,18 @@ status_bar :: proc(r: rl.Rectangle) {
 
 	METERS :: 300
 	right := r.x + r.width - 20
-	draw_led_meter({right - METERS + 24, mid - 7, 210, 3}, app.meter_in, app.peak_in.level, false)
-	draw_led_meter({right - METERS + 24, mid - 2, 210, 8}, app.meter_out, app.peak_out.level, app.clip_until > rl.GetTime())
+	clipped := app.clip_until > rl.GetTime()
+	sunken({right - METERS + 18, mid - 11, 222, 22}, 5)
+	draw_led_meter({right - METERS + 24, mid - 7, 210, 4}, app.meter_in, app.peak_in.level, false)
+	draw_led_meter({right - METERS + 24, mid - 1, 210, 8}, app.meter_out, app.peak_out.level, clipped)
 	peak := 20 * math.log10(f64(max(app.meter_out, 1e-6)))
-	level := "CLIP" if app.clip_until > rl.GetTime() else (format_number(peak, .Decibels) if peak > -60 else "– dB")
-	text({right - 62, r.y, 62, r.height}, level, theme.danger if app.clip_until > rl.GetTime() else theme.text, .Small, .Right)
+	if clipped {
+		badge := rl.Rectangle{right - 42, mid - 9, 42, 18}
+		rounded(badge, theme.danger, 5)
+		text(badge, "CLIP", theme.accent_ink, .Small, .Center)
+	} else {
+		text({right - 58, r.y, 58, r.height}, format_number(peak, .Decibels) if peak > -60 else "– dB", theme.text, .Small, .Right)
+	}
 	if hovered({right - METERS, r.y, METERS, r.height}) { tooltip("Peak level: input above, output below. The mark stays at the latest peak for a moment.") }
 
 	needs_routing := e.running && !source_is_default()
@@ -966,15 +972,16 @@ engine_status :: proc() -> (string, rl.Color) {
 draw_led_meter :: proc(r: rl.Rectangle, peak, held: f32, clipped: bool) {
 	FLOOR :: -60.0
 	db := 20 * math.log10(max(peak, 1e-6))
-	PITCH :: 3
-	count := int(r.width / PITCH)
+	// Whole screen pixels, so that every bar and gap is as wide as the next.
+	pitch, bar := snap(3), snap(2)
+	count := int(r.width / pitch)
 	// The last bar that this level lights, or -1.
 	mark := min(int(math.floor((20 * math.log10(max(held, 1e-6)) / -FLOOR + 1) * f32(count) + 0.5)), count) - 1
 	for i in 0 ..< count {
 		at := FLOOR * (1 - (f32(i) + 0.5) / f32(count))
 		color := theme.danger if at > -4 else (theme.warn if at > -12 else theme.good)
 		lit := db >= at || (clipped && at > -4) || i == mark
-		rl.DrawRectangleRec({r.x + f32(i) * PITCH, r.y, 2, r.height}, color if lit else fade(color, 0.2))
+		rl.DrawRectangleRec({r.x + f32(i) * pitch, r.y, bar, r.height}, color if lit else fade(color, 0.2))
 	}
 }
 

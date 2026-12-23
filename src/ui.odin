@@ -528,13 +528,16 @@ tint_fill :: proc(id: Id, r: rl.Rectangle, radius: f32) {
 }
 
 // A round button. Only the circle itself reacts, not the corners around it.
-round_button :: proc(id: Id, centre: rl.Vector2, radius: f32, fill: rl.Color, tip: string) -> (pressed: bool) {
+// `glows` is for what keeps running while on.
+round_button :: proc(id: Id, centre: rl.Vector2, radius: f32, on: bool, tint: rl.Color, tip: string, glows := false) -> (pressed: bool) {
 	r := rl.Rectangle{centre.x - radius, centre.y - radius, 2 * radius, 2 * radius}
 	inside := rl.CheckCollisionPointCircle(rl.GetMousePosition(), centre, radius)
 	hot := (inside && hovered(r)) || ui.active == id
 	if inside || ui.active == id { pressed = clicked(id, r) && inside }
 	if hot { tooltip(tip) }
-	raised_disc(centre, radius, lit(fill, hot), ui.active == id)
+	if on && glows { for spread in ([2]f32{5, 3}) { rl.DrawCircleV(centre, radius + spread, fade(tint, 0.12)) } }
+	raised_disc(centre, radius, lit(tinted(tint) if on else theme.field, hot), ui.active == id)
+	if on { outline(r, fade(tint, 0.55), radius) }
 	return
 }
 
@@ -731,10 +734,11 @@ drag :: proc(id: Id, hit: rl.Rectangle, value: ^f64, lo, hi, per_pixel: f64, axi
 wedge :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, tint: rl.Color) -> bool {
 	changed := drag(id, inset(r, -6, -4), value, lo, hi, (hi - lo) / f64(r.width), .Horizontal)
 	t := f32(clamp((value^ - lo) / (hi - lo), 0, 1))
-	PITCH :: 3
-	for x := f32(0); x < r.width; x += PITCH {
-		h := 3 + (r.height - 3) * x / r.width
-		rl.DrawRectangleRec({r.x + x, r.y + r.height - h, 1.6, h}, tint if x <= t * r.width else theme.border)
+	// Whole screen pixels, so that every bar and gap is as wide as the next.
+	pitch, bar, left, bottom := snap(3), snap(1.6), snap(r.x), snap(r.y + r.height)
+	for x := f32(0); x < r.width; x += pitch {
+		h := snap(3 + (r.height - 3) * x / r.width)
+		rl.DrawRectangleRec({left + x, bottom - h, bar, h}, tint if x <= t * r.width else theme.border)
 	}
 	handle(r.x + t * r.width, r, tint, id, hovered(inset(r, -6, -4)) || ui.active == id)
 	return changed
@@ -743,13 +747,14 @@ wedge :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, tint: rl.Color)
 // A slider over a ruler.
 ruler :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, tint: rl.Color, enabled := true) -> (changed: bool) {
 	if enabled { changed = drag(id, inset(r, -6, -4), value, lo, hi, (hi - lo) / f64(r.width), .Horizontal) }
-	mid := r.y + r.height / 2
+	mid, line := snap(r.y + r.height / 2), snap(1)
 	color := fade(theme.muted, 0.7 if enabled else 0.35)
-	rl.DrawRectangleRec({r.x, mid, r.width, 1}, color)
+	rl.DrawRectangleRec({r.x, mid, r.width, line}, color)
 	STEPS :: 36
-	for i in 0 ..= STEPS {
+	every := 1 if r.width / STEPS >= 3 else 3 // marks any closer would run together
+	for i := 0; i <= STEPS; i += every {
 		h := f32(10) if i % 12 == 0 else (6 if i % 6 == 0 else 4)
-		rl.DrawRectangleRec({r.x + r.width * f32(i) / STEPS, mid - h / 2, 1, h}, color)
+		rl.DrawRectangleRec({snap(r.x + r.width * f32(i) / STEPS), mid - h / 2, line, h}, color)
 	}
 	x := r.x + r.width * f32(clamp((value^ - lo) / (hi - lo), 0, 1))
 	handle(x, inset(r, 0, 1), tint if enabled else theme.faint, id, enabled && (hovered(inset(r, -6, -4)) || ui.active == id))
