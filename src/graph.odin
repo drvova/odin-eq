@@ -719,11 +719,12 @@ draw_nodes :: proc(plot: rl.Rectangle) {
 			rl.DrawCircleV(p, SELECTED_RADIUS + 5, fade(color, 0.28))
 			rl.DrawRing(p, SELECTED_RADIUS + 4, SELECTED_RADIUS + 5, 0, 360, 48, fade(color, 0.8))
 			rl.DrawCircleV(p, SELECTED_RADIUS + 1.5, theme.bg)
-			rl.DrawCircleV(p, SELECTED_RADIUS, color)
+			raised_disc(p, SELECTED_RADIUS, color)
 		} else {
 			if app.multi[i] { rl.DrawCircleV(p, NODE_RADIUS + 4, fade(color, 0.35)) } else if i == app.pointed { rl.DrawCircleV(p, NODE_RADIUS + 4, fade(color, 0.25)) }
+			rl.DrawCircleV(p, NODE_RADIUS + 1.5, theme.bg) // sets it apart from the curves it lies on
 			rl.DrawCircleV(p, NODE_RADIUS, color)
-			rl.DrawCircleV(p, NODE_RADIUS - 1.6, theme.bg)
+			raised_disc(p, NODE_RADIUS - 1.6, tinted(color))
 		}
 		text({p.x - 15, p.y - 10, 30, 20}, fmt.tprint(i + 1), theme.bg if i == app.selected else color, .Label, .Center)
 	}

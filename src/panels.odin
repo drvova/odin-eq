@@ -438,7 +438,7 @@ band_row :: proc(r: rl.Rectangle, i: int) -> (remove: bool) {
 	if hot { app.pointed_now = i }
 	selected := i == app.selected || app.multi[i]
 	if selected {
-		rounded(r, fade(color, 0.12), 6)
+		raised(r, tinted(color), 6)
 		outline(r, fade(color, 0.28), 6)
 		rounded({r.x + 1, r.y + 6, 2.5, r.height - 12}, color, 1)
 	} else {
@@ -606,9 +606,9 @@ shape :: proc(x, y: f32) {
 		t := f32(i) / 10 - 1
 		p = {centre.x + t * 27, centre.y - f32(app.eq.contrast / dsp.CONTRAST_MAX) * 15 * math.smoothstep(f32(0.15), 1, abs(t))}
 	}
+	if hot { rl.DrawSplineLinear(raw_data(bend[:]), len(bend), 6, fade(theme.accent, 0.25)) }
 	rl.DrawSplineLinear(raw_data(bend[:]), len(bend), 1.8, theme.accent)
-	rl.DrawCircleV(bend[0], 2, theme.accent)
-	rl.DrawCircleV(bend[len(bend) - 1], 2, theme.accent)
+	for end in ([2]rl.Vector2{bend[0], bend[len(bend) - 1]}) { grip(end, 5, theme.accent, hot, ui.active == Id{"contrast-drag", 0}) }
 	number_field({"contrast", 0}, {x + 10, y + 77, 88, 24}, &app.eq.contrast, -dsp.CONTRAST_MAX, dsp.CONTRAST_MAX, .Decibels, boxed = false)
 
 	heading(x + 100, y, 100, "TILT", align = .Center)
@@ -621,8 +621,9 @@ shape :: proc(x, y: f32) {
 	for i in -3 ..= 3 { if i != 0 { rl.DrawRectangleRec({centre.x - 3, centre.y + f32(i) * 5, 6, 1}, marks) } }
 	angle := f32(app.eq.tilt / dsp.TILT_MAX) * 0.55
 	arm := rl.Vector2{math.cos(angle), -math.sin(angle)} * 26
+	if hot { rl.DrawLineEx(centre - arm, centre + arm, 6, fade(theme.accent, 0.25)) }
 	rl.DrawLineEx(centre - arm, centre + arm, 1.8, theme.accent)
-	rl.DrawCircleV(centre, 3.4, theme.accent)
+	grip(centre, 6.5, theme.accent, hot, ui.active == Id{"tilt-drag", 0})
 	number_field({"tilt", 0}, {x + 100, y + 77, 100, 24}, &app.eq.tilt, -dsp.TILT_MAX, dsp.TILT_MAX, .Octave_Slope, boxed = false)
 
 	heading(x + 208, y, 109, "RANGE", align = .Center)
@@ -879,8 +880,7 @@ tone_slider :: proc(r: rl.Rectangle) {
 	rounded({r.x, y - 1.5, max(x - r.x, 3), 3}, theme.tone, 1.5)
 	hot := hovered(r) || ui.active == id
 	if hot { rl.DrawCircleV({x, y}, 12, fade(theme.tone, 0.25)) }
-	raised_disc({x, y}, 9, lit(theme.cap, hot), ui.active == id)
-	rl.DrawCircleV({x, y}, 2.5, theme.tone)
+	grip({x, y}, 9, theme.tone, hot, ui.active == id)
 }
 
 // ---- Status bar ----

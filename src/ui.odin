@@ -463,6 +463,12 @@ raised_disc :: proc(centre: rl.Vector2, radius: f32, fill: rl.Color, down := fal
 	raised({centre.x - radius, centre.y - radius, 2 * radius, 2 * radius}, fill, radius, down)
 }
 
+// A round handle with a dot in the colour of what it sets.
+grip :: proc(centre: rl.Vector2, radius: f32, tint: rl.Color, hot, down: bool) {
+	raised_disc(centre, radius, lit(theme.cap, hot), down)
+	rl.DrawCircleV(centre, max(radius * 0.28, 1.8), tint)
+}
+
 // `fill` as it looks under the pointer.
 lit :: proc(fill: rl.Color, hot: bool) -> rl.Color { return rl.ColorLerp(fill, theme.text, 0.08) if hot else fill }
 
@@ -987,7 +993,7 @@ menu_draw :: proc() {
 		row := rl.Rectangle{r.x + 4, list.y + f32(i) * ROW - ui.menu_scroll, r.width - 8, ROW}
 		if row.y + ROW < list.y || row.y > list.y + list.height { continue }
 		if rl.CheckCollisionPointRec(mouse, row) && rl.CheckCollisionPointRec(mouse, list) {
-			rounded(row, fade(theme.accent, 0.16), 5)
+			rounded(row, fade(theme.muted, 0.16), 5) // not in the colour of the ticked item
 			ui.cursor = .POINTING_HAND
 			if rl.IsMouseButtonPressed(.LEFT) {
 				ui.menu_result = i
