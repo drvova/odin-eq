@@ -410,6 +410,7 @@ restart_audio :: proc() {
 }
 
 choose_device :: proc(slot: ^string, name: string) {
+	if slot == &app.output && name != app.output && app.output_config.exclusive { limit_volume() }
 	set_string(slot, name)
 	query_capabilities()
 	running := audio_wanted()
@@ -421,14 +422,18 @@ choose_device :: proc(slot: ^string, name: string) {
 	if running { start_audio() }
 }
 
-configure_output :: proc(config: audio.Output_Config) {
-	// Exclusive mode can bypass the Windows volume, so a level that was comfortable
-	// before could be dangerously loud now.
+// Exclusive mode can bypass the Windows volume, so a level that was comfortable before,
+// or on another device, could be dangerously loud now.
+@(private="file")
+limit_volume :: proc() {
 	SAFE_VOLUME_DB :: -30
-	if config.exclusive && !app.output_config.exclusive && app.volume_db > SAFE_VOLUME_DB {
-		app.volume_db = SAFE_VOLUME_DB
-		note("Volume set to −30 dB, because exclusive mode can ignore the Windows volume. Raise it slowly.")
-	}
+	if app.volume_db <= SAFE_VOLUME_DB { return }
+	app.volume_db = SAFE_VOLUME_DB
+	note("Volume set to −30 dB, because exclusive mode can ignore the Windows volume. Raise it slowly.")
+}
+
+configure_output :: proc(config: audio.Output_Config) {
+	if config.exclusive && !app.output_config.exclusive { limit_volume() }
 	app.output_config = config
 	restart_audio()
 }

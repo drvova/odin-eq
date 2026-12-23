@@ -11,8 +11,8 @@ Point :: struct { freq, db: f64 }
 Curve :: []Point
 
 // Accepts rows of "frequency, level[, ...]" separated by comma, semicolon or
-// whitespace. Rows that do not start with two numbers (headers, comments) are
-// ignored. Fails when fewer than two usable rows remain.
+// whitespace, with a decimal point or comma. Rows that do not start with two numbers
+// (headers, comments) are ignored. Fails when fewer than two usable rows remain.
 curve_parse :: proc(text: string, allocator := context.allocator) -> (curve: Curve, ok: bool) {
 	curve = curve_read(text, allocator) or_return
 	curve_shift(curve, -curve_level(curve))
@@ -36,14 +36,9 @@ curve_parse_pair :: proc(left, right: string, allocator := context.allocator) ->
 @(private="file")
 curve_read :: proc(text: string, allocator := context.allocator) -> (curve: Curve, ok: bool) {
 	points := make([dynamic]Point, allocator)
-	it := text
+	it := strings.trim_prefix(text, "\ufeff")
 	for line in strings.split_lines_iterator(&it) {
-		cells := strings.fields_proc(line, proc(r: rune) -> bool {
-			return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '"'
-		}, context.temp_allocator)
-		if len(cells) < 2 { continue }
-		freq  := parse_number(cells[0]) or_continue
-		level := parse_number(cells[1]) or_continue
+		freq, level := curve_row(line) or_continue
 		if !(freq > 0) || math.is_inf(freq) || math.is_nan(level) || math.is_inf(level) { continue }
 		append(&points, Point{freq, level})
 	}
@@ -53,6 +48,30 @@ curve_read :: proc(text: string, allocator := context.allocator) -> (curve: Curv
 	}
 	slice.sort_by(points[:], proc(a, b: Point) -> bool { return a.freq < b.freq })
 	return points[:], true
+}
+
+// The first two numbers of a row. Commas are decimal when something else separates the
+// columns ("20,5; 83,2") and separators otherwise ("20.5,83.2" or "20,83").
+@(private="file")
+curve_row :: proc(line: string) -> (freq, level: f64, ok: bool) {
+	is_separator :: proc(r: rune) -> bool { return r == ';' || r == ' ' || r == '\t' || r == '"' }
+	cells := make([dynamic]string, context.temp_allocator)
+	for cell in strings.fields_proc(line, is_separator, context.temp_allocator) {
+		if trimmed := strings.trim(cell, ","); trimmed != "" { append(&cells, trimmed) }
+	}
+	decimal := len(cells) >= 2 && !strings.contains(line, ".") &&
+	           strings.count(cells[0], ",") <= 1 && strings.count(cells[1], ",") <= 1
+	if decimal {
+		for &cell in cells[:2] { cell, _ = strings.replace(cell, ",", ".", 1, context.temp_allocator) }
+	} else {
+		columns, _ := strings.join(cells[:], ",", context.temp_allocator)
+		clear(&cells)
+		append(&cells, ..strings.split(columns, ",", context.temp_allocator))
+		if len(cells) < 2 { return }
+	}
+	freq = parse_number(cells[0]) or_return
+	level = parse_number(strings.trim_space(cells[1])) or_return
+	return freq, level, true
 }
 
 // Average over the midrange, 300 Hz to 3 kHz.

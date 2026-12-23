@@ -225,3 +225,27 @@ level_matches_processed_audio :: proc(t: ^testing.T) {
 	predicted := program_level_db(&program, RATE)
 	testing.expectf(t, abs(measured - predicted) < 0.3, "predicted %v dB, measured %v dB", predicted, measured)
 }
+
+@(test)
+measurement_number_formats :: proc(t: ^testing.T) {
+	// The same three points, as different programs and regions write them.
+	files := []string{
+		"frequency,raw\n20.5,83.25\n1000,80\n20000,75.5\n",
+		"* Freq(Hz) SPL(dB) Phase\n20.5 83.25 0.0\n1000 80 0.0\n20000 75.5 0.0\n",
+		"20.5, 83.25, 0.1\n1000, 80, 0.1\n20000, 75.5, 0.1\n",
+		"\ufeff20,5;83,25\n1000;80\n20000;75,5\n",
+		"Frequenz\tPegel\r\n20,5\t83,25\t0,0\r\n1000,0\t80,0\t0,0\r\n20000\t75,5\t0,0\r\n",
+		"\"20,5\",\"83,25\"\n\"1000\",\"80\"\n\"20000\",\"75,5\"\n",
+		"20,5 ; 83,25\n1000 ; 80\n20000 ; 75,5\n",
+	}
+	for file, i in files {
+		curve, ok := curve_parse(file)
+		defer delete(curve)
+		if !testing.expectf(t, ok && len(curve) == 3, "file %d: %d points", i, len(curve)) { continue }
+		testing.expectf(t, curve[0].freq == 20.5 && curve[1].freq == 1000 && curve[2].freq == 20_000, "file %d: %v", i, curve)
+		testing.expectf(t, abs(curve[0].db - curve[1].db - 3.25) < 1e-9 && abs(curve[1].db - curve[2].db - 4.5) < 1e-9, "file %d: %v", i, curve)
+	}
+	whole, ok := curve_parse("20,83\n1000,80\n") // whole numbers, comma-separated
+	defer delete(whole)
+	testing.expect(t, ok && whole[0].freq == 20 && abs(whole[0].db - whole[1].db - 3) < 1e-9)
+}
