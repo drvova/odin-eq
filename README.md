@@ -380,7 +380,8 @@ The version number is in `src/eq.rc`.
 - `driver`: the optional virtual output device (C++, Windows Driver Kit).
 - `src`: application state and interface (raylib). `install.odin` and `wizard.odin` are the
   setup program, which is EQ itself built with `INSTALLER` on, and the uninstaller in `eq.exe`.
-- `src/assets`: Instrument Sans (OFL), Lucide icons (ISC) and the program's icon, built into the exe.
+- `src/assets`: Instrument Sans (OFL), Lucide icons (ISC) and the program's icon, built into the exe,
+  with the licences of these and of the libraries. **Settings > Licences** shows them.
 
 ## Limits
 
@@ -391,3 +392,9 @@ The version number is in `src/eq.rc`.
 - Up to 512 bands.
 - Bands sound the same at every output rate as in tools that run at 48 kHz, usually
   within 0.1 dB. Narrow or strong bands near 20 kHz can differ by a few dB.
+
+## Licence
+
+Copyright (c) 2026 drvova. All rights reserved. Odin EQ is free to install and use, and you may read the
+code. Anything more, such as sharing, changing or selling Odin EQ or using its code elsewhere, needs written
+permission. The full terms are in [LICENSE.txt](LICENSE.txt); parts by others keep their own licences.

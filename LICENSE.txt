@@ -1,0 +1,17 @@
+Copyright (c) 2026 drvova. All rights reserved.
+
+This licence covers Odin EQ: the program, its setup files, its source code, its documentation and its pictures. If you and drvova have agreed on other terms, for example because you bought a copy, those terms apply instead.
+
+1. Using the program. You may install and run the setup files that drvova publishes, free of charge, on the computers you use.
+
+2. The source code. It is published so that you can read it. Reading it gives you no right to use it in other software.
+
+3. What needs permission. Without written permission from drvova you may not copy, change, publish, share, rent out or sell Odin EQ or any part of it, or make other products from it. Copies you need to install, run and back up the program are allowed. So is what GitHub's terms of service let its users do on GitHub with a public repository.
+
+4. Other versions. This licence belongs to the version it comes with. Later versions can have other terms, and features in them can cost money.
+
+5. Parts by others. Fonts, icons and libraries made by others keep their own licences. They are listed in the program under Settings, Licences, and in the folder src/assets. The parts of the driver that come from Microsoft are under driver/LICENSE-MS-PL.txt.
+
+6. No warranty. Odin EQ is provided as it is, without warranty of any kind. As far as the law allows, drvova is not liable for damage that comes from using it.
+
+7. Your rights by law. Nothing here takes away rights that the law gives you and that a licence cannot remove.
