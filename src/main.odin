@@ -10,7 +10,7 @@ import rl "vendor:raylib"
 import "audio"
 import "dsp"
 
-Dialog :: enum { None, Auto_EQ, Crossfeed, Engine, Settings, Stereo_Import }
+Dialog :: enum { None, Auto_EQ, Crossfeed, Engine, Settings, Stereo_Import, Setup, Shortcuts }
 
 // A convolution filter, loaded from a file or made by Auto-EQ.
 Filter :: struct {
@@ -87,6 +87,7 @@ App :: struct {
 	overlays:        [dynamic]Overlay,
 	hidden:          bit_set[Curve_Kind; u32],
 	import_paths:    [2]string, // owned; files chosen in the left/right import dialog
+	setup:           [2]string, // owned; input and output chosen in the setup dialog
 	target:          dsp.Curve,
 	bounds:          [2]dsp.Curve, // lower and upper edge of a preferred range, or nil
 	bounds_offset:   f64, // dB, as shown
@@ -107,6 +108,7 @@ App :: struct {
 	// history[cursor] is the last committed state.
 	history:         [dynamic]Edit,
 	cursor:          int,
+	settle_until:    f64, // see settle
 
 	graph:           Graph,
 	list_scroll:     f32,
@@ -176,6 +178,7 @@ main :: proc() {
 	route_init()
 	if resume { start_audio() } else { route_restore() }
 	library_refresh()
+	if app.source == "" && app.output == "" { open_setup() }
 	defer session_save()
 	defer route_restore()
 	tray_init()
@@ -264,6 +267,7 @@ shortcuts :: proc() {
 		return
 	}
 	if app.dialog != .None { return }
+	band_keys()
 	if rl.IsKeyDown(.LEFT_CONTROL) || rl.IsKeyDown(.RIGHT_CONTROL) {
 		shift := rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT)
 		switch {
@@ -284,7 +288,46 @@ shortcuts :: proc() {
 	case rl.IsKeyPressed(.T):      toggle_tone_panel()
 	case rl.IsKeyPressed(.I):      app.inspect = app.selected >= 0 && !app.inspect
 	case rl.IsKeyPressed(.L):      cycle_theme()
+	case rl.IsKeyPressed(.F1):     app.dialog = .Shortcuts
 	}
+}
+
+// Tab walks through the bands by frequency; arrows and Page keys change the selected ones.
+band_keys :: proc() {
+	pressed :: proc(key: rl.KeyboardKey) -> bool { return rl.IsKeyPressed(key) || rl.IsKeyPressedRepeat(key) }
+	if rl.IsMouseButtonDown(.LEFT) || app.eq.count == 0 { return }
+	fine := rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT)
+	if pressed(.TAB) {
+		select_neighbour(-1 if fine else 1)
+		return
+	}
+	if app.selected < 0 { return }
+	octaves, rise, widen: f64
+	if pressed(.RIGHT)     { octaves += 1.0 / 12 }
+	if pressed(.LEFT)      { octaves -= 1.0 / 12 }
+	if pressed(.UP)        { rise += 0.5 }
+	if pressed(.DOWN)      { rise -= 0.5 }
+	if pressed(.PAGE_UP)   { widen += 1 }
+	if pressed(.PAGE_DOWN) { widen -= 1 }
+	if octaves == 0 && rise == 0 && widen == 0 { return }
+	if app.locked { note("Bands are locked. Click the lock above the list to change them."); return }
+	if fine { octaves, rise, widen = octaves / 4, rise / 5, widen / 4 }
+	held := app.eq.bands[app.selected]
+	move_selection(held.freq * math.pow(2, octaves), held.gain + rise)
+	for &b, i in app.eq.bands[:app.eq.count] {
+		if app.multi[i] { b.q = clamp(b.q * math.pow(1.1, widen), dsp.Q_MIN, dsp.Q_MAX) }
+	}
+	settle()
+}
+
+// Bands at the same frequency follow each other by index.
+select_neighbour :: proc(step: int) {
+	order := make([]int, app.eq.count, context.temp_allocator)
+	for &index, i in order { index = i }
+	slice.stable_sort_by(order, proc(a, b: int) -> bool { return app.eq.bands[a].freq < app.eq.bands[b].freq })
+	at, found := slice.linear_search(order, app.selected)
+	if !found { at = -1 if step > 0 else 0 }
+	select_band(order[(at + step + len(order)) %% len(order)])
 }
 
 // ---- Editing ----
@@ -365,8 +408,12 @@ toggle_tone_panel :: proc() { app.tone_open = !app.tone_open }
 inspecting :: proc() -> bool { return app.inspect && app.selected >= 0 && !app.bypass }
 
 // Records one undo step per finished gesture rather than one per frame.
-commit_history :: proc() {
+// Joins a run of small changes, by the wheel or by keys, into one undo step.
+settle :: proc() { app.settle_until = rl.GetTime() + 0.6 }
+
+commit_history :: proc(now := false) {
 	last := &app.history[app.cursor]
+	if !now && rl.GetTime() < app.settle_until { return }
 	if rl.IsMouseButtonDown(.LEFT) || (app.filter == last.filter && app.eq == last.eq) { return }
 	LIMIT :: 200
 	resize(&app.history, app.cursor + 1)
@@ -380,6 +427,7 @@ redo :: proc() { step_history(+1) }
 
 @(private="file")
 step_history :: proc(step: int) {
+	commit_history(now = true)
 	next := app.cursor + step
 	if next < 0 || next >= len(app.history) { return }
 	app.cursor = next
@@ -439,7 +487,7 @@ listening_preamp :: proc() -> f64 {
 }
 
 start_audio :: proc() {
-	if app.source == "" || app.output == "" { warn("Choose a device to capture and a device to play to first."); return }
+	if app.source == "" || app.output == "" { open_setup(); return }
 	if error := audio.engine_start(app.engine, app.source, app.output, app.output_config, &app.impulse); error != "" {
 		if block_detect() || missing_device() != "" || rl.GetTime() < app.block.recover_until {
 			app.block.waiting = true

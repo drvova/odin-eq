@@ -730,6 +730,7 @@ graph_input :: proc(plot, card: rl.Rectangle) {
 		if target >= 0 {
 			b := &app.eq.bands[target]
 			b.q = clamp(b.q * math.pow(1.1, f64(wheel)), dsp.Q_MIN, dsp.Q_MAX)
+			settle()
 			select_band(target)
 		}
 	}
@@ -774,7 +775,6 @@ graph_input :: proc(plot, card: rl.Rectangle) {
 
 // Takes the held band to `freq` and `gain`, and the other marked bands along. They stop
 // together when the first reaches a limit, so their arrangement never changes.
-@(private="file")
 move_selection :: proc(freq, gain: f64) {
 	held := app.eq.bands[app.selected]
 	low, high, bottom, top := held.freq, held.freq, held.gain, held.gain

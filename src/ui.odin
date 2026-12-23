@@ -703,6 +703,8 @@ draw_dialog :: proc(w, h: f32) {
 	case .Engine:         draw_engine_dialog(w, h)
 	case .Settings:       draw_settings_dialog(w, h)
 	case .Stereo_Import:  draw_stereo_import_dialog(w, h)
+	case .Setup:          draw_setup_dialog(w, h)
+	case .Shortcuts:      draw_shortcuts_dialog(w, h)
 	}
 }
 
@@ -774,6 +776,7 @@ draw_settings_dialog :: proc(w, h: f32) {
 	headroom := !app.export_without_headroom
 	if toggle({"export-headroom", 0}, {x, y, width, 30}, &headroom, "Include Auto and AHR in exported preamp") { app.export_without_headroom = !headroom }
 	y += 48
-	if button({"settings-crossfeed", 0}, {x, y, 130, 36}, "Crossfeed…") { app.dialog = .Crossfeed }
+	if button({"settings-crossfeed", 0}, {x, y, 120, 36}, "Crossfeed…") { app.dialog = .Crossfeed }
+	if button({"settings-shortcuts", 0}, {x + 128, y, 120, 36}, "Shortcuts…") { app.dialog = .Shortcuts }
 	if primary_button({"settings-close", 0}, {r.x + r.width - 140, y, 120, 36}, "Done") { app.dialog = .None }
 }

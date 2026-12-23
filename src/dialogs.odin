@@ -139,3 +139,98 @@ draw_auto_eq_dialog :: proc(w, h: f32) {
 		app.dialog = .None
 	}
 }
+
+// ---- First steps ----
+
+open_setup :: proc() {
+	refresh_devices()
+	if app.setup[1] == "" {
+		for d in app.engine.devices { if d.is_default { set_string(&app.setup[1], d.name) } }
+	}
+	if app.setup[0] == "" { set_string(&app.setup[0], likely_unused_device(app.setup[1])) }
+	app.dialog = .Setup
+}
+
+// Only a suggestion: virtual cables first, then screens, whose speakers are rarely used.
+@(private="file")
+likely_unused_device :: proc(except: string) -> string {
+	for d in app.engine.devices { if d.name != except && audio.engine_uses_cable(d.name) { return d.name } }
+	for hint in ([]string{"cable", "virtual", "nvidia", "amd", "display"}) {
+		for d in app.engine.devices {
+			if d.name != except && strings.contains(strings.to_lower(d.name, context.temp_allocator), hint) { return d.name }
+		}
+	}
+	for d in app.engine.devices { if d.name != except { return d.name } }
+	return ""
+}
+
+draw_setup_dialog :: proc(w, h: f32) {
+	r := dialog_frame("Set up EQ", w, h, 560, 300)
+	y := r.y + 50
+	for s in ([]string{
+		"Apps play to an output you don't listen to. EQ picks the sound up there and plays it",
+		"to your headphones.",
+	}) {
+		text({r.x + 20, y, r.width - 40, 20}, s, theme.muted, .Small)
+		y += 20
+	}
+	y += 16
+	names := make([]string, len(app.engine.devices), context.temp_allocator)
+	for d, i in app.engine.devices { names[i] = d.name }
+	for label, i in ([2]string{"Unused output", "Your headphones"}) {
+		text({r.x + 20, y, 130, 34}, label)
+		choice, _ := dropdown({"setup", i}, {r.x + 160, y, r.width - 180, 34}, app.setup[i] if app.setup[i] != "" else "Choose…", names, boxed = true)
+		if choice >= 0 && choice < len(names) { set_string(&app.setup[i], names[choice]) }
+		y += 46
+	}
+	y += 4
+	hint, color := "The Windows output changes to the unused one while EQ runs, and back afterwards.", theme.muted
+	ready := app.setup[0] != "" && app.setup[1] != "" && app.setup[0] != app.setup[1]
+	if len(names) < 2 {
+		hint, color = "This PC has only one output. Install a virtual audio cable to get a second one.", theme.warn
+	} else if !ready {
+		hint, color = "Choose two different outputs.", theme.warn
+	}
+	text_fitted({r.x + 20, y, r.width - 40, 20}, hint, color, .Small)
+
+	y = r.y + r.height - 52
+	if button({"setup-later", 0}, {r.x + 20, y, 120, 36}, "Later") { app.dialog = .None }
+	if ready && primary_button({"setup-start", 0}, {r.x + r.width - 160, y, 140, 36}, "Start EQ") {
+		app.dialog = .None
+		stop_audio()
+		set_string(&app.source, app.setup[0])
+		set_string(&app.output, app.setup[1])
+		query_capabilities()
+		start_audio()
+		if app.engine.running { route_now() }
+	}
+}
+
+draw_shortcuts_dialog :: proc(w, h: f32) {
+	@(static, rodata) keys := [][2]string{
+		{"Tab, Shift+Tab", "Next or previous band"},
+		{"Left, Right", "Frequency"},
+		{"Up, Down", "Gain"},
+		{"Page Up, Page Down", "Q"},
+		{"Shift", "Finer steps"},
+		{"Delete", "Delete the selected bands"},
+		{"Ctrl+A, Esc", "Select all, select none"},
+		{"Ctrl+Z, Ctrl+Y", "Undo, redo"},
+		{"Ctrl+O, Ctrl+S", "Open, save"},
+		{"Space", "Bypass"},
+		{"B", "Compare"},
+		{"M", "Mute"},
+		{"I", "Hear only the selected band's range"},
+		{"T", "Tone generator"},
+		{"L", "Light or dark"},
+	}
+	ROW :: 26
+	r := dialog_frame("Keyboard shortcuts", w, h, 460, 56 + f32(len(keys)) * ROW + 66)
+	y := r.y + 52
+	for row in keys {
+		text({r.x + 20, y, 170, ROW}, row[0], theme.accent, .Small)
+		text({r.x + 190, y, r.width - 210, ROW}, row[1], theme.text, .Small)
+		y += ROW
+	}
+	if primary_button({"shortcuts-close", 0}, {r.x + r.width - 140, r.y + r.height - 52, 120, 36}, "Close") { app.dialog = .None }
+}

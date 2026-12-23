@@ -11,6 +11,8 @@ to, such as a monitor's audio output or a virtual cable. The optional driver in
 `driver/` provides its own device for this, clock-synced to your DAC and without
 resampling. It is experimental and has to be signed first; see `driver/README.md`.
 
+On the first launch EQ asks for both devices and does the rest. By hand:
+
 1. Set **Capture** to the unused device and **Play to** to your headphones.
 2. Press the power button at the top right.
 3. In Windows sound settings, make the unused device the default output and set
@@ -41,6 +43,8 @@ meanwhile, EQ leaves it alone until you turn EQ off and on again.
 | Show or hide a curve | Click its name above the graph |
 | Show or hide the other channel | The eye beside L and R, while editing one of them |
 | Move the band card | Drag an empty part of it; the round arrow puts it back |
+| Edit bands by keyboard | Tab picks a band, arrows change frequency and gain, Page Up and Down change Q |
+| All shortcuts | F1 |
 | Bypass | Space |
 | Compare with a reference | **A/B**; choose the reference beside it |
 | Set a knob or slider | Drag; Shift is finer |
