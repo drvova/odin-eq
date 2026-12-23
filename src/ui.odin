@@ -107,6 +107,8 @@ Menu :: struct {
 	anchor: rl.Rectangle,
 	items:  []string, // valid for the current frame only
 	right_aligned: bool,
+	selected: int, // the item in use now, or -1
+	divider:  int, // the item with a line above it, or 0
 }
 
 UI :: struct {
@@ -368,7 +370,12 @@ button :: proc(id: Id, r: rl.Rectangle, label: string, on := false, tint := rl.C
 }
 
 // The single main action of a dialog.
-primary_button :: proc(id: Id, r: rl.Rectangle, label: string) -> bool {
+primary_button :: proc(id: Id, r: rl.Rectangle, label: string, enabled := true) -> bool {
+	if !enabled {
+		rounded(r, fade(theme.muted, 0.12), 7)
+		text(r, label, theme.faint, .Body, .Center)
+		return false
+	}
 	result := clicked(id, r)
 	rounded(r, theme.accent_fill, 7)
 	tint_fill(id, r, 7)
@@ -710,7 +717,7 @@ edit_text :: proc(r: rl.Rectangle, value: ^f64, lo, hi: f64) -> (changed: bool) 
 
 // Opens a menu below (or above) `r` when it is pressed; the caller draws the control.
 // Returns the chosen item in the frame after it was clicked, otherwise -1.
-menu :: proc(id: Id, r: rl.Rectangle, items: []string, right_align := false) -> (choice: int, opened, hot: bool) {
+menu :: proc(id: Id, r: rl.Rectangle, items: []string, right_align := false, selected := -1, divider := 0) -> (choice: int, opened, hot: bool) {
 	choice = -1
 	if ui.menu_result_of == id {
 		choice = ui.menu_result
@@ -728,14 +735,18 @@ menu :: proc(id: Id, r: rl.Rectangle, items: []string, right_align := false) -> 
 		ui.menu.anchor = r
 		ui.menu.items = items
 		ui.menu.right_aligned = right_align
+		ui.menu.selected = selected
+		ui.menu.divider = divider
 	}
 	return
 }
 
 // `lead` is the space before the text; the caller may draw there afterwards.
-dropdown :: proc(id: Id, r: rl.Rectangle, current: string, items: []string, boxed := false, color := rl.Color{}, lead: f32 = 8) -> (choice: int, opened: bool) {
+dropdown :: proc(id: Id, r: rl.Rectangle, current: string, items: []string, boxed := false, color := rl.Color{}, lead: f32 = 8, divider := 0) -> (choice: int, opened: bool) {
+	selected := -1
+	for item, i in items { if item == current { selected = i } }
 	hot: bool
-	choice, opened, hot = menu(id, r, items)
+	choice, opened, hot = menu(id, r, items, selected = selected, divider = divider)
 	if boxed {
 		rounded(r, theme.field if hot else theme.well, 7)
 		outline(r, theme.border, 7)
@@ -754,7 +765,8 @@ menu_draw :: proc() {
 	a := ui.menu.anchor
 	width := a.width
 	WIDEST :: 480 // file names can be longer than the window
-	for item in ui.menu.items { width = max(width, min(text_width(item) + 32, WIDEST)) }
+	TICK :: 24 // room for the tick after the selected item
+	for item, i in ui.menu.items { width = max(width, min(text_width(item) + 32 + (TICK if i == ui.menu.selected else 0), WIDEST)) }
 	x := a.x + (a.width - width if ui.menu.right_aligned else 0)
 	r := rl.Rectangle{clamp(x, 4, ui.width - width - 4), a.y + a.height + 4, width, f32(len(ui.menu.items)) * ROW + 8}
 	below, above := ui.height - r.y - 4, a.y - 8
@@ -779,7 +791,15 @@ menu_draw :: proc() {
 				ui.menu_result_of = ui.menu.owner
 			}
 		}
-		text_fitted(inset(row, 12, 0), item)
+		if i > 0 && i == ui.menu.divider { rl.DrawRectangleRec({row.x + 12, snap(row.y), row.width - 24, 1}, theme.border) }
+		label := inset(row, 12, 0)
+		if i == ui.menu.selected {
+			icon({row.x + row.width - 18, row.y + ROW / 2}, .Check, theme.accent, 14)
+			label.width -= TICK
+			text_fitted(label, item, theme.accent)
+		} else {
+			text_fitted(label, item)
+		}
 	}
 	if overflow > 0 {
 		length := list.height * list.height / (list.height + overflow)

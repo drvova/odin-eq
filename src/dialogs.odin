@@ -93,7 +93,7 @@ draw_stereo_import_dialog :: proc(w, h: f32) {
 	y = r.y + r.height - 52
 	if button({"import-cancel", 0}, {r.x + 20, y, 120, 36}, "Cancel") { app.dialog = .None }
 	ready := app.import_paths[0] != "" && app.import_paths[1] != ""
-	if ready && primary_button({"import-apply", 0}, {r.x + r.width - 160, y, 140, 36}, "Import") {
+	if primary_button({"import-apply", 0}, {r.x + r.width - 160, y, 140, 36}, "Import", enabled = ready) {
 		if load_stereo_measurement(app.import_paths[0], app.import_paths[1]) { app.dialog = .None }
 	}
 }
@@ -195,7 +195,7 @@ draw_setup_dialog :: proc(w, h: f32) {
 
 	y = r.y + r.height - 52
 	if button({"setup-later", 0}, {r.x + 20, y, 120, 36}, "Later") { app.dialog = .None }
-	if ready && primary_button({"setup-start", 0}, {r.x + r.width - 160, y, 140, 36}, "Start EQ") {
+	if primary_button({"setup-start", 0}, {r.x + r.width - 160, y, 140, 36}, "Start EQ", enabled = ready) {
 		app.dialog = .None
 		stop_audio()
 		set_string(&app.source, app.setup[0])

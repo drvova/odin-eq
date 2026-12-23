@@ -45,7 +45,7 @@ top_bar :: proc(r: rl.Rectangle) {
 			copy(items, names)
 			items[len(names)] = "Turn exclusive mode off" if app.output_config.exclusive else "Turn exclusive mode on"
 		}
-		choice, opened := dropdown(id, r, slot^ if slot^ != "" else empty, items, color = theme.text if slot^ != "" else theme.muted, lead = 32)
+		choice, opened := dropdown(id, r, slot^ if slot^ != "" else empty, items, color = theme.text if slot^ != "" else theme.muted, lead = 32, divider = len(names))
 		icon({x^ + 10, y + h / 2}, glyph, theme.muted)
 		if choice >= 0 && choice < len(names) {
 			choose_device(slot, names[choice])
@@ -72,7 +72,7 @@ top_bar :: proc(r: rl.Rectangle) {
 	append(&preset_items, ..app.library[:])
 	preset, changed := app.presets[app.preset], preset_changed()
 	label := preset.name if preset.name != "" else "No preset"
-	choice, opened := dropdown({"preset", 0}, {x - 56, y, field + 56, h}, label, preset_items[:], lead = 64)
+	choice, opened := dropdown({"preset", 0}, {x - 56, y, field + 56, h}, label, preset_items[:], lead = 64, divider = len(preset_actions))
 	draw_response_thumbnail(thumbnail)
 	if opened { library_refresh() }
 	switch choice {
@@ -543,7 +543,7 @@ chain :: proc(x, top, row1, row2: f32) {
 		if !highlight(id, area) && ui.menu_open && ui.menu.owner == id { rounded(area, fade(theme.muted, 0.12)) }
 		icon({x + 24, mid}, glyph, theme.accent if on else theme.muted)
 		text_fitted({x + 42, mid - 13, 94, 26}, label)
-		icon({x + 141, mid}, .Chevron_Up, theme.muted, 14)
+		if index == 0 { icon({x + 141, mid}, .Chevron_Up, theme.muted, 14) } // only this row opens a menu
 		power = icon_button({"chain-power", index}, {x + 154, mid - 11, 22, 22}, .Power, "Turn off" if on else "Turn on", theme.accent if on else theme.muted, size = 14)
 		return
 	}
@@ -558,7 +558,9 @@ chain :: proc(x, top, row1, row2: f32) {
 	config := app.output_config
 	upsampling := config.factor > 1
 	area, power := row(0, x, row1, {"upsampling", 0}, .Waveform, fmt.tprintf("×%d upsampling", config.factor) if upsampling else "Upsampling", upsampling)
-	choice, _, _ := menu({"upsampling", 0}, area, labels[:])
+	current := -1
+	for factor, i in factors { if factor == max(config.factor, 1) { current = i } }
+	choice, _, _ := menu({"upsampling", 0}, area, labels[:], selected = current)
 	if power {
 		switch {
 		case upsampling:        choice = 0
