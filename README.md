@@ -60,6 +60,7 @@ The setup is not signed, so Windows may warn about an unknown publisher.
 | Record what plays | R |
 | Output A, B or C | F2, F3, F4 |
 | Volume mixer | V |
+| Quit, also from the background | Ctrl+Q, or right-click the icon beside the clock |
 | Plugins | P |
 | Stereo image and history | G |
 | The same while another app is in front | Settings > Shortcuts > Hot keys |
@@ -103,7 +104,7 @@ same person, because everyone measures a little differently.
 Crinacle's measurements are not published there, only the finished EQs. The same model can be listed several times, measured by
 different people. The list and your choice come from GitHub. EQ uses the internet for nothing else.
 
-**Outputs A, B and C** switch between, say, headphones, a second pair and speakers. Each remembers
+**Outputs A, B and C** (the *Output* menu above the lower panels) switch between, say, headphones, a second pair and speakers. Each remembers
 its device, exclusive mode and upsampling, volume, balance, delay, crossfeed, EQ, convolution and undo
 steps. An unused one starts as a copy of the present one. If two share a device and a filter,
 switching has no pause, which also makes them two complete setups for the same headphones.
@@ -111,7 +112,11 @@ switching has no pause, which also makes them two complete setups for the same h
 **Listen** plays everything, a mono mix, only the sides (what differs between the channels),
 or one channel alone. It stays on until you change it, and lights up as a reminder.
 
-**Volume mixer** (V) sets and mutes each app that plays into EQ, above a fader for everything.
+**Volume mixer** (V) sets and mutes every app that plays, below a fader for EQ itself. Apps are grouped by the device
+they play to, those that go through EQ first. Drag a fader, turn the mouse wheel over it, right-click it for
+100 %, or click the percentage to type. Right-click *Mute* to hear only that app, and again to hear all.
+While EQ is closed or minimized, a click on its icon beside the clock opens the mixer there. It can have a hot key too. Below the apps, choose the device and the preset, and turn on
+Bypass, Dim, Night mode or Fuller sound. A device that was set up as output A, B or C comes with its own volume and EQ.
 These are the volumes of the Windows mixer, so Windows keeps them when EQ is closed. An app in
 exclusive mode ignores them.
 
@@ -127,7 +132,7 @@ one value when pressed and 0 when released.
 Send `/eq/volume` with a level in dB, or the name of an action: `/eq/mute`, `/eq/dim`, `/eq/night`, `/eq/mono`,
 `/eq/bypass`, `/eq/compare` and `/eq/power` with 1 or 0, or without a value to change over;
 `/eq/volume_up`, `/eq/volume_down`, `/eq/volume_1` to `_3`, `/eq/output_a` to `_c`, `/eq/next_preset`,
-`/eq/previous_preset` and `/eq/show`.
+`/eq/previous_preset`, `/eq/mixer` and `/eq/show`.
 
 **High-pass, low-pass and notch** bands have no gain. The first two remove what is below or above
 their frequency, by 12, 24, 36 or 48 dB per octave. A notch removes one frequency, such
@@ -224,8 +229,9 @@ of every change, in `%APPDATA%\OdinEQ`. Curves are read again from their own fil
 of the captured device. The status bar names it when Windows can tell which one it is.
 Click the status for ways to free the device. EQ carries on by itself afterwards.
 
-**Tray icon**: click it to show the window, right-click it to choose the output or a preset,
-bypass, start or stop.
+**In the background**: closing the window only hides it, and EQ keeps working. Click its icon beside the clock for the
+volume mixer, and *Open EQ* there for the window, or start EQ once more from the taskbar or Start menu. Right-click the icon to choose the output or a preset, bypass, start, stop
+or quit; Ctrl+Q quits too. With *Start with Windows*, EQ starts hidden. The settings can make the close button quit instead.
 
 ## Files
 

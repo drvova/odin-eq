@@ -104,21 +104,21 @@ app_sessions_free :: proc(sessions: []App_Session) { for &s in sessions { releas
 // The product description of the program, as Task Manager shows it, or its file name.
 @(private)
 process_name :: proc(id: u32) -> string {
-	name, _ := program_of(id)
+	name, _, _ := program_of(id)
 	return name
 }
 
-// The same and the name of its file. Both are temporary, and empty when Windows does not tell.
-program_of :: proc(id: u32) -> (name, file: string) {
+// The same, the name of its file and the whole path. All are temporary, and empty when Windows does not tell.
+program_of :: proc(id: u32) -> (name, file, path: string) {
 	process := win.OpenProcess(win.PROCESS_QUERY_LIMITED_INFORMATION, false, id)
 	if process == nil { return }
 	defer win.CloseHandle(process)
-	path: [win.MAX_PATH_WIDE]u16
-	length := u32(len(path))
-	if !QueryFullProcessImageNameW(process, 0, raw_data(path[:]), &length) { return }
-	wide := cstring16(raw_data(path[:]))
-	full, _ := win.wstring_to_utf8(wide, -1, context.temp_allocator)
-	file = filepath.base(full)
+	buffer: [win.MAX_PATH_WIDE]u16
+	length := u32(len(buffer))
+	if !QueryFullProcessImageNameW(process, 0, raw_data(buffer[:]), &length) { return }
+	wide := cstring16(raw_data(buffer[:]))
+	path, _ = win.wstring_to_utf8(wide, -1, context.temp_allocator)
+	file = filepath.base(path)
 
 	if size := win.GetFileVersionInfoSizeW(wide, nil); size > 0 {
 		info := make([]byte, size, context.temp_allocator)
@@ -130,11 +130,11 @@ program_of :: proc(id: u32) -> (name, file: string) {
 			value: [^]u16
 			if win.VerQueryValueW(raw_data(info), win.utf8_to_wstring(key), (^rawptr)(&value), &bytes) && bytes > 1 {
 				description, _ := win.wstring_to_utf8(cstring16(value), -1, context.temp_allocator)
-				if description = strings.trim_space(description); description != "" { return description, file }
+				if description = strings.trim_space(description); description != "" { return description, file, path }
 			}
 		}
 	}
-	return filepath.stem(file), file
+	return filepath.stem(file), file, path
 }
 
 @(private="file")

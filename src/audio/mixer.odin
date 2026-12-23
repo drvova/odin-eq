@@ -5,7 +5,7 @@ import "core:strings"
 import "core:time"
 import win "core:sys/windows"
 
-// The volume of each app that plays to one device, the same that the Windows volume mixer
+// The volume of each app that plays, by device, the same that the Windows volume mixer
 // shows and remembers. It applies before a loopback capture, so it changes what EQ receives.
 
 @(private="file") IID_App_Volume := win.GUID{0x87CE5498, 0x68D6, 0x44E5, {0x92, 0x15, 0x6D, 0xA4, 0x7E, 0xF8, 0x83, 0xD8}}
@@ -22,6 +22,8 @@ Stream :: struct {
 // One or more streams of the same program, controlled together.
 Mixer_App :: struct {
 	name:    string, // owned
+	device:  string, // owned; the name of the one it plays to
+	path:    string, // owned; its program file, "" when unknown
 	streams: [dynamic]Stream,
 	volume:  f32, // 0 to 1, of the loudest stream
 	muted:   bool, // all of them
@@ -36,12 +38,11 @@ Mixer :: struct {
 }
 
 // Reads levels and volumes, and every second which apps there are. With `hold`, the list
-// stays as it is, so that nothing moves under the pointer. `device` is nil when missing.
-mixer_update :: proc(m: ^Mixer, device: ^Device, hold: bool) {
+// stays as it is, so that nothing moves under the pointer. The apps of the device `first` come first.
+mixer_update :: proc(m: ^Mixer, devices: []Device, first: string, hold: bool) {
 	INTERVAL :: time.Second
-	if device == nil { mixer_close(m); return }
 	if m.listed_at == {} || (!hold && time.tick_since(m.listed_at) > INTERVAL) {
-		list_apps(m, device)
+		list_apps(m, devices, first)
 		m.listed_at = time.tick_now()
 	}
 	for &app in m.apps {
@@ -71,49 +72,71 @@ mixer_set_muted :: proc(app: ^Mixer_App, muted: bool) {
 	for s in app.streams { (proc "system" (^Object, win.BOOL, ^win.GUID) -> win.HRESULT)(s.volume.vtable[5])(s.volume, win.BOOL(muted), nil) }
 }
 
+// Mutes all other apps. If they are already, all can be heard again.
+mixer_only :: proc(m: ^Mixer, index: int) {
+	alone := !m.apps[index].muted
+	for app, i in m.apps { if i != index && !app.muted { alone = false } }
+	for &app, i in m.apps { mixer_set_muted(&app, !alone && i != index) }
+}
+
 @(private="file")
 free_apps :: proc(apps: ^[dynamic]Mixer_App) {
 	for &app in apps {
 		for &s in app.streams { release(&s.meter); release(&s.volume) }
 		delete(app.streams)
 		delete(app.name)
+		delete(app.path)
+		delete(app.device)
 	}
 	delete(apps^)
 }
 
 @(private="file")
-list_apps :: proc(m: ^Mixer, device: ^Device) {
+list_apps :: proc(m: ^Mixer, devices: []Device, first: string) {
 	before := m.apps
 	defer free_apps(&before)
 	m.apps = {}
+	for &device in devices { list_device(m, before[:], &device, own = device.name == first) }
+	first := first
+	context.user_ptr = &first
+	slice.sort_by(m.apps[:], proc(a, b: Mixer_App) -> bool {
+		first := (^string)(context.user_ptr)^
+		if a.device != b.device {
+			if (a.device == first) != (b.device == first) { return a.device == first }
+			return a.device < b.device
+		}
+		if (a.name == SYSTEM_SOUNDS) != (b.name == SYSTEM_SOUNDS) { return b.name == SYSTEM_SOUNDS }
+		return strings.to_lower(a.name, context.temp_allocator) < strings.to_lower(b.name, context.temp_allocator)
+	})
+}
+
+// Every device has system sounds, so they are listed only for the `own` one.
+@(private="file")
+list_device :: proc(m: ^Mixer, before: []Mixer_App, device: ^Device, own: bool) {
 	sessions := app_sessions(device)
 	defer app_sessions_free(sessions)
 	for session in sessions {
-		if session.state == .Expired || session.process == win.GetCurrentProcessId() { continue }
+		if session.state == .Expired || session.process == win.GetCurrentProcessId() || (session.system && !own) { continue }
 		stream := Stream{process = session.process}
 		query := (proc "system" (^Object, ^win.GUID, ^^Object) -> win.HRESULT)(session.control.vtable[0])
 		if query(session.control, &IID_App_Volume, &stream.volume) < 0 { continue }
 		if query(session.control, &IID_App_Meter, &stream.meter) < 0 { stream.meter = nil }
 
-		name := SYSTEM_SOUNDS
+		name, path := SYSTEM_SOUNDS, ""
 		if !session.system {
 			name = ""
 			// Reading the name opens the program's file, so only once per process.
-			find: for app in before { for s in app.streams { if s.process == session.process { name = app.name; break find } } }
-			if name == "" { name = process_name(session.process) }
+			find: for app in before { for s in app.streams { if s.process == session.process { name, path = app.name, app.path; break find } } }
+			if name == "" { name, _, path = program_of(session.process) }
 			if name == "" { name = "Unknown app" }
 		}
 		index := -1
-		for app, i in m.apps { if app.name == name { index = i; break } }
+		for app, i in m.apps { if app.name == name && app.device == device.name { index = i; break } }
 		if index < 0 {
 			index = len(m.apps)
-			append(&m.apps, Mixer_App{name = strings.clone(name)})
-			for app in before { if app.name == name { m.apps[index].level = app.level; break } }
+			append(&m.apps, Mixer_App{name = strings.clone(name), path = strings.clone(path), device = strings.clone(device.name)})
+			for app in before { if app.name == name && app.device == device.name { m.apps[index].level = app.level; break } }
 		}
 		append(&m.apps[index].streams, stream)
 	}
-	slice.sort_by(m.apps[:], proc(a, b: Mixer_App) -> bool {
-		if (a.name == SYSTEM_SOUNDS) != (b.name == SYSTEM_SOUNDS) { return b.name == SYSTEM_SOUNDS }
-		return strings.to_lower(a.name, context.temp_allocator) < strings.to_lower(b.name, context.temp_allocator)
-	})
 }

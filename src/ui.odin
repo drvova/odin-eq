@@ -1175,7 +1175,7 @@ number_field :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, format: 
 			ui.edit = id
 			ui.edit_seen = true
 			ui.edit_fresh = true
-			initial := fmt.bprintf(ui.edit_buffer[:], "%.0f" if format == .Hertz || format == .Count else "%.2f", value^)
+			initial := fmt.bprintf(ui.edit_buffer[:], "%.0f" if format == .Hertz || format == .Count || format == .Percent else "%.2f", value^)
 			ui.edit_len = len(initial)
 		}
 	}
@@ -1503,7 +1503,7 @@ section :: proc(r: rl.Rectangle, title: string) {
 // Everything about playback that is set once and then left alone.
 @(private="file")
 draw_settings_dialog :: proc(w, h: f32) {
-	r := dialog_frame("Settings", w, h, 556, 632)
+	r := dialog_frame("Settings", w, h, 556, 650)
 	x, y, width := r.x + 20, r.y + 48, r.width - 40
 	section({x, y, width, 28}, "Devices")
 	y += 32
@@ -1525,12 +1525,15 @@ draw_settings_dialog :: proc(w, h: f32) {
 		configure_output(config)
 	}
 	y += 46
+	explain({x, y, width, 30}, "Sends apps to EQ while it runs, and back to your device afterwards")
 	if toggle({"route", 0}, {x, y, width, 30}, &app.route, "Set the Windows output automatically") {
 		if app.route { route_apply() } else { route_restore() }
 	}
-	y += 28
-	text({x, y, width, 18}, "Sends apps to EQ while it runs, and back to your device afterwards.", theme.muted, .Small)
-	y += 28
+	y += 36
+	background := !app.close_quits
+	explain({x, y, width, 30}, "Closing the window only hides it. The icon beside the clock opens the mixer and EQ; to quit, right-click that icon or press Ctrl+Q")
+	if toggle({"background", 0}, {x, y, width, 30}, &background, "Keep running when the window is closed") { app.close_quits = !background }
+	y += 38
 	section({x, y, width, 28}, "Sound")
 	y += 32
 	explain({x, y, width, 30}, "How far Dim turns the volume down")

@@ -131,7 +131,7 @@ draw_bar :: proc(r: rl.Rectangle) {
 	mid := r.y + r.height / 2
 	draw_logo({r.x + 20, mid - 10, 32, 20})
 	text({r.x + 64, r.y, 300, r.height}, string(window_title(wizard.removing)))
-	if icon_button({"wizard-close", 0}, {r.x + r.width - 44, mid - 16, 32, 32}, .Close, enabled = wizard.page != .Working) { window_close() }
+	if icon_button({"wizard-close", 0}, {r.x + r.width - 44, mid - 16, 32, 32}, .Close, enabled = wizard.page != .Working) { window_quit() }
 	window_drag_area(r)
 }
 
@@ -248,7 +248,7 @@ options_page :: proc(r, footer: rl.Rectangle) {
 	toggle({"option-desktop", 0}, {r.x, y, r.width, 30}, &o.desktop, "Add a desktop shortcut")
 	y += 40
 	toggle({"option-startup", 0}, {r.x, y, r.width, 30}, &o.startup, "Start with Windows")
-	text({r.x, y + 28, r.width, 18}, "Opens minimized when you sign in.", theme.muted, .Small)
+	text({r.x, y + 28, r.width, 18}, "Starts in the background when you sign in.", theme.muted, .Small)
 	cancel(footer)
 	if beside_forward(footer, "Back") { wizard.page = .Location }
 	if forward(footer, "Install") { begin_work() }

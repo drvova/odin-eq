@@ -70,6 +70,15 @@ switch_output :: proc(index: int) {
 	if restart { start_audio() }
 }
 
+// Plays to this device: with the output that was set up for it if there is one, else with the present one.
+play_to :: proc(device: string) {
+	if device == app.output { return }
+	for i in 0 ..< OUTPUTS {
+		if state, _ := output_state(i); i != app.slot && state.used && state.output == device { switch_output(i); return }
+	}
+	choose_device(&app.output, device)
+}
+
 // Balance, delay, crossfeed and polarity belong to an output. The rest is about how the user listens
 // now: switching must not end a mute.
 @(private="file")

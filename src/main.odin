@@ -85,6 +85,9 @@ App :: struct {
 	app_presets:     [dynamic]App_Preset, // see follow.odin
 	mixer:           audio.Mixer, // filled only while its dialog shows
 	mixer_scroll:    f32,
+	flyout_wants:    Flyout_Wish, // carried out once drawing is over
+	close_quits:     bool, // else closing the window leaves EQ in the background
+	background_told: bool, // that it does so
 	compare:         Comparison,
 	tone:            audio.Tone,
 	tone_open:       bool,
@@ -227,7 +230,9 @@ run_app :: proc(minimized: bool) {
 	defer remote_destroy()
 	defer phone_close()
 	defer finish_recording()
-	if minimized { win.ShowWindow(win.HWND(rl.GetWindowHandle()), win.SW_SHOWMINNOACTIVE) }
+	if minimized {
+		if app.close_quits { win.ShowWindow(win.HWND(rl.GetWindowHandle()), win.SW_SHOWMINNOACTIVE) } else { window_hide() }
+	}
 
 	was_focused := true
 	frame_rate: i32
@@ -266,6 +271,7 @@ run_app :: proc(minimized: bool) {
 		}
 		block_update()
 		listening_test_update()
+		flyout_update()
 		if app.message != "" && rl.GetTime() > app.message_until { set_string(&app.message, "") }
 
 		if app.dialog == .None { handle_dropped_files() }
@@ -289,6 +295,12 @@ draw :: proc() {
 	rl.BeginDrawing()
 	ui_begin()
 	rl.ClearBackground(theme.bar)
+	if flyout_shown() {
+		draw_flyout(ui.width, ui.height)
+		ui_end()
+		rl.EndDrawing()
+		return
+	}
 	modal := app.dialog != .None
 	ui.blocked = modal
 	app.pointed, app.pointed_now = app.pointed_now, -1
@@ -350,15 +362,20 @@ shortcuts :: proc() {
 	if ui_typing() || ui.menu_open || hot_keys_busy() { return }
 	if rl.IsKeyPressed(.ESCAPE) {
 		switch {
+		case flyout_shown(): flyout_close()
 		case midi_learn_cancel():
 		case app.dialog != .None: app.dialog = .None
 		case:                     select_band(-1)
 		}
 		return
 	}
+	control := rl.IsKeyDown(.LEFT_CONTROL) || rl.IsKeyDown(.RIGHT_CONTROL)
+	if control && rl.IsKeyPressed(.Q) { window_quit(); return }
+	if flyout_shown() { return }
+	if app.dialog == .Mixer && rl.IsKeyPressed(.V) { app.dialog = .None; return }
 	if app.dialog != .None { return }
 	band_keys()
-	if rl.IsKeyDown(.LEFT_CONTROL) || rl.IsKeyDown(.RIGHT_CONTROL) {
+	if control {
 		shift := rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT)
 		switch {
 		case rl.IsKeyPressed(.Z): if shift { redo() } else { undo() }

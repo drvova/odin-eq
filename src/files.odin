@@ -462,6 +462,8 @@ Session :: struct {
 	plugins:        []Saved_Plugin,
 	app_presets:    []App_Preset,
 	light:          bool,
+	close_quits:    bool,
+	background_told: bool,
 	channel:        int,
 	export_without_headroom: bool,
 	spectrum:       bool,
@@ -615,6 +617,8 @@ session_save :: proc(only_changes := false) {
 		running     = audio_wanted(),
 		volume_keys = app.volume_keys,
 		light       = app.light,
+		close_quits = app.close_quits,
+		background_told = app.background_told,
 		channel     = int(app.channel),
 		export_without_headroom = app.export_without_headroom,
 		spectrum    = app.spectrum,
@@ -703,6 +707,7 @@ session_load :: proc() -> (resume: bool) {
 	}
 	if session.osc.port >= 1024 && session.osc.port <= 65535 && session.osc.access >= .Off && session.osc.access <= .Network { app.osc = session.osc }
 	app.light = session.light
+	app.close_quits, app.background_told = session.close_quits, session.background_told
 	if session.channel >= 0 && session.channel < len(dsp.Channel) { app.channel = dsp.Channel(session.channel) }
 	app.export_without_headroom = session.export_without_headroom
 	app.spectrum, app.route = session.spectrum, session.route

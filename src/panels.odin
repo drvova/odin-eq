@@ -124,7 +124,7 @@ top_bar :: proc(r: rl.Rectangle) {
 		closing := i == 0 && (hovered(area) || ui.active == Id{"window", 0})
 		red := warmth({"window-close", 0}, closing) if i == 0 else 0
 		if red > 0 { rounded(area, fade(theme.danger, red)) }
-		tips := [3]string{"Close", "Restore" if window_maximized() else "Maximize", "Minimize"}
+		tips := [3]string{"Quit" if app.close_quits else "Close the window. EQ keeps running beside the clock", "Restore" if window_maximized() else "Maximize", "Minimize"}
 		if icon_button({"window", i}, area, glyph, tips[i], color = rl.ColorLerp(theme.muted, rl.WHITE, red) if red > 0 else {}, size = 17 if i == 0 else 14) {
 			switch i {
 			case 0: window_close()
@@ -862,11 +862,9 @@ listen_row :: proc(area: rl.Rectangle) {
 	y := r.y + (r.height - H) / 2
 
 	x := r.x + 11
-	icon({x + 8, y + H / 2}, .Speaker, theme.muted)
-	x += 24
-	x += output_switch({x, y, 84, H}) + 16
-	text({x, y, 60, H}, "LISTEN", theme.muted, .Label)
-	x += text_width("LISTEN", .Label) + 12
+	OUTPUT :: 124
+	output_menu({x, y, OUTPUT, H})
+	x += OUTPUT + 14
 	WIDTH :: 268
 	explain({x, y, WIDTH, H}, "What you hear: everything, both sides mixed, only what differs between them, or one side alone")
 	listen := int(app.monitor.listen)
@@ -929,27 +927,23 @@ listen_row :: proc(area: rl.Rectangle) {
 	if icon_button({"loudness-reset", 0}, {x, y, RESET, H}, .Reset, "Measure from now on", enabled = app.engine.running, size = 14) { audio.engine_loudness_reset(app.engine) }
 }
 
+// The three outputs by name, because letters alone say nothing.
 @(private="file")
-output_switch :: proc(r: rl.Rectangle) -> (width: f32) {
-	cells := even_cells(r, OUTPUTS)
-	pressed, hot := switch_cells({"output-slot", 0}, r, cells, app.slot, theme.accent)
+output_menu :: proc(r: rl.Rectangle) {
+	items := make([]string, OUTPUTS, context.temp_allocator) // the menu is drawn later
 	for name, i in OUTPUT_NAMES {
-		state, edit := output_state(i)
-		if i == hot {
-			key := i + 2 // F2 to F4
-			if state.used {
-				device := state.output if state.output != "" else "no device"
-				preset := app.presets[edit.preset].name
-				tooltip(fmt.tprintf("Output %s (F%d): %s at %s%s%s. Remembers its device, volume, EQ and filter", name, key, device, format_number(state.volume_db, .Decibels), ", " if preset != "" else "", preset))
-			} else {
-				tooltip(fmt.tprintf("Output %s (F%d) is not set up yet. It starts as a copy of the present one, then remembers its own device, volume, EQ and filter", name, key))
-			}
-		}
-		color := theme.accent if i == app.slot else rl.ColorLerp(theme.muted if state.used else theme.faint, theme.text, warmth(cell_id({"output-slot", 0}, i), i == hot))
-		text(cells[i], name, color, .Body, .Center)
+		state, _ := output_state(i)
+		device := state.output if state.output != "" else "no device chosen"
+		items[i] = fmt.tprintf("%s:  %s", name, device if state.used else "not set up yet")
 	}
-	if pressed >= 0 { switch_output(pressed) }
-	return r.width
+	id := Id{"output-menu", 0}
+	explain(r, "Three setups to switch between, such as headphones and speakers. Each remembers its device, volume and EQ (F2, F3, F4)")
+	choice, _, hot := menu(id, r, items, selected = app.slot)
+	sunken(r, 7, warmth(id, hot))
+	icon({r.x + 15, r.y + r.height / 2}, .Speaker, theme.muted)
+	text({r.x + 29, r.y, r.width - 50, r.height}, fmt.tprintf("Output %s", OUTPUT_NAMES[app.slot]))
+	icon({r.x + r.width - 13, r.y + r.height / 2}, .Chevron_Down, theme.muted, 14)
+	if choice >= 0 { switch_output(choice) }
 }
 
 // ---- Tone generator ----

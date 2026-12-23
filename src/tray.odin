@@ -16,7 +16,7 @@ import "audio"
 @(private="file") PRESET_BASE  :: 1000 // and from here on a preset
 
 @(private="file")
-Tray_Command :: enum { None, Show, Power, Bypass, Quit }
+Tray_Command :: enum { None, Show, Mixer, Power, Bypass, Quit }
 
 @(private="file")
 Tray :: struct {
@@ -64,6 +64,15 @@ tray_destroy :: proc() {
 	win.DestroyIcon(tray.icon.hIcon)
 }
 
+// A notification from the icon.
+tray_tell :: proc(title, message: string) {
+	told := tray.icon
+	told.uFlags = win.NIF_INFO
+	copy(told.szInfoTitle[:len(told.szInfoTitle) - 1], win.utf8_to_utf16(title, context.temp_allocator))
+	copy(told.szInfo[:len(told.szInfo) - 1], win.utf8_to_utf16(message, context.temp_allocator))
+	win.Shell_NotifyIconW(win.NIM_MODIFY, &told)
+}
+
 // Carries out the last menu choice. Returns true when the user chose to quit.
 tray_update :: proc() -> (quit: bool) {
 	command := tray.command
@@ -80,7 +89,8 @@ tray_update :: proc() -> (quit: bool) {
 	}
 	switch Tray_Command(command) {
 	case .None:
-	case .Show:   window_show(win.HWND(rl.GetWindowHandle()))
+	case .Show:   open_main_window()
+	case .Mixer:  mixer_toggle()
 	case .Power:  toggle_power()
 	case .Bypass: toggle_bypass()
 	case .Quit:   return true
@@ -103,7 +113,7 @@ tray_window_proc :: proc "system" (window: win.HWND, message: win.UINT, w: win.W
 	case TRAY_MESSAGE:
 		context = runtime.default_context()
 		switch u32(l) {
-		case win.WM_LBUTTONUP: tray.command = int(Tray_Command.Show)
+		case win.WM_LBUTTONUP: tray.command = int(Tray_Command.Mixer)
 		case win.WM_RBUTTONUP: tray_menu(window)
 		}
 		return 0
@@ -127,8 +137,9 @@ tray_menu :: proc(window: win.HWND) {
 	for name, i in app.library { item(presets, PRESET_BASE + i, name, name == app.presets[app.preset].name) }
 	menu := win.CreatePopupMenu()
 	defer win.DestroyMenu(menu) // and its submenus
-	item(menu, int(Tray_Command.Show), "Show EQ")
-	win.SetMenuDefaultItem(menu, u32(Tray_Command.Show), 0) // bold, as it is what a click on the icon does
+	item(menu, int(Tray_Command.Show), "Open EQ")
+	item(menu, int(Tray_Command.Mixer), "Volume mixer")
+	win.SetMenuDefaultItem(menu, u32(Tray_Command.Mixer), 0) // bold, as it is what a click on the icon does
 	win.AppendMenuW(menu, win.MF_SEPARATOR, 0, nil)
 	win.AppendMenuW(menu, win.MF_POPUP, win.UINT_PTR(uintptr(outputs)), "Play to")
 	win.AppendMenuW(menu, win.MF_POPUP | (win.MF_GRAYED if len(app.library) == 0 else 0), win.UINT_PTR(uintptr(presets)), "Preset")

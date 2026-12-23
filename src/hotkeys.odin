@@ -19,7 +19,7 @@ foreign user32 {
 // Also the names in the settings file and the OSC addresses.
 Action :: enum {
 	Volume, Volume_Up, Volume_Down, Volume_1, Volume_2, Volume_3, Mute, Dim, Night,
-	Output_A, Output_B, Output_C, Next_Preset, Previous_Preset, Mono, Bypass, Compare, Power, Show,
+	Output_A, Output_B, Output_C, Next_Preset, Previous_Preset, Mono, Bypass, Compare, Power, Mixer, Show,
 }
 
 @(private="file", rodata)
@@ -29,7 +29,7 @@ ACTION_NAMES := [Action]string{
 	.Volume_1 = "Stored volume 1", .Volume_2 = "Stored volume 2", .Volume_3 = "Stored volume 3",
 	.Mute = "Mute", .Dim = "Dim", .Night = "Night mode", .Output_A = "Output A", .Output_B = "Output B", .Output_C = "Output C",
 	.Next_Preset = "Next preset", .Previous_Preset = "Previous preset",
-	.Mono = "Mono", .Bypass = "Bypass", .Compare = "Compare A/B", .Power = "Start or stop EQ", .Show = "Show EQ",
+	.Mono = "Mono", .Bypass = "Bypass", .Compare = "Compare A/B", .Power = "Start or stop EQ", .Mixer = "Volume mixer", .Show = "Show EQ",
 }
 
 Hot_Key :: struct {
@@ -124,7 +124,8 @@ perform :: proc(action: Action, on: Maybe(bool) = nil) {
 	case .Output_C:    switch_output(2)
 	case .Next_Preset:     library_step(1)
 	case .Previous_Preset: library_step(-1)
-	case .Show:        window_show(win.HWND(rl.GetWindowHandle()))
+	case .Mixer:       mixer_toggle(by_key = true)
+	case .Show:        open_main_window()
 	}
 }
 

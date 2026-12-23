@@ -88,7 +88,7 @@ program_of_window :: proc(window: win.HWND) -> (program: Program) {
 	id: win.DWORD
 	win.GetWindowThreadProcessId(window, &id)
 	if id == 0 || id == win.GetCurrentProcessId() { return }
-	name, file := audio.program_of(id)
+	name, file, _ := audio.program_of(id)
 	if strings.equal_fold(file, "ApplicationFrameHost.exe") {
 		// The frame around a Store app. The app itself is a window inside.
 		inner := id
@@ -102,7 +102,7 @@ program_of_window :: proc(window: win.HWND) -> (program: Program) {
 		}, win.LPARAM(uintptr(&inner)))
 		if inner == id { return }
 		id = inner
-		name, file = audio.program_of(id)
+		name, file, _ = audio.program_of(id)
 	}
 	return {id, file, name}
 }

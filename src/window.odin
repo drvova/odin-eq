@@ -90,6 +90,13 @@ frame_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, 
 			min(i32(MIN_HEIGHT * scale), area.bottom - area.top),
 		}
 		return result
+	case win.WM_SYSCOMMAND:
+		// Alt+F4 and the taskbar close as the button does. A bare WM_CLOSE quits: the setup sends it before an update.
+		if wparam & 0xFFF0 != win.SC_CLOSE { break }
+		if flyout_shown() { flyout_close(); return 0 }
+		if !resizable(hwnd) { break }
+		window_close()
+		return 0
 	case win.WM_NCHITTEST:
 		if win.IsZoomed(hwnd) || !resizable(hwnd) { return win.HTCLIENT }
 		x, y := i32(i16(lparam & 0xFFFF)), i32(i16((lparam >> 16) & 0xFFFF))
@@ -141,8 +148,22 @@ window_show :: proc(window: win.HWND) {
 	win.SetForegroundWindow(window)
 }
 
-// Goes through the system, so that anything listening for a close still sees it.
-window_close :: proc() { win.PostMessageW(handle(), win.WM_CLOSE, 0, 0) }
+// Ends the program. Goes through the system, so that anything listening for a close still sees it.
+window_quit :: proc() { win.PostMessageW(handle(), win.WM_CLOSE, 0, 0) }
+
+// What the close button does: EQ goes on in the background, unless the user wants it to quit.
+window_close :: proc() {
+	if app.close_quits { window_quit(); return }
+	window_hide()
+	if !app.background_told { tray_tell("EQ is still running", "Click this icon for the volume mixer and to open EQ. Right-click it to quit."); app.background_told = true }
+}
+
+// Minimized first, because raylib then sleeps between messages instead of drawing.
+// `window_show` undoes both.
+window_hide :: proc() {
+	win.ShowWindow(handle(), win.SW_SHOWMINNOACTIVE)
+	win.ShowWindow(handle(), win.SW_HIDE)
+}
 
 // Two copies would process the sound twice and overwrite each other's settings. Returns
 // true if one is running already, after bringing its window to the front.
