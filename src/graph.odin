@@ -139,6 +139,7 @@ graph :: proc(plot: rl.Rectangle) {
 		if group_size() > 1 { group_card(card) } else { band_card(card, app.selected) }
 		move_card(plot, card)
 	}
+	draw_tag(plot)
 }
 
 // Moves the card by any part of it that is not a control. Runs after the controls, which
@@ -730,6 +731,32 @@ draw_nodes :: proc(plot: rl.Rectangle) {
 	}
 	for i in 0 ..< app.eq.count { if i != app.selected { draw(plot, i) } }
 	if app.selected >= 0 { draw(plot, app.selected) }
+}
+
+// The frequency and gain of the band under the pointer or being dragged, beside its dot.
+@(private="file")
+draw_tag :: proc(plot: rl.Rectangle) {
+	band := app.selected if app.graph.dragging else app.pointed_now
+	if band < 0 || band >= app.eq.count { return } // a right click has just removed it
+	b := app.eq.bands[band]
+	color := band_color(b)
+	p := node_pos(plot, b)
+	label := fmt.tprintf("%s   %s", format_number(b.freq, .Hertz), format_number(b.gain, .Decibels))
+	H, POINT, GAP :: 24, 5, 6
+	CORNER :: 9 // the point keeps this far from the ends
+	reach := f32((SELECTED_RADIUS + 5 if band == app.selected else NODE_RADIUS + 4) + GAP)
+	w := text_width(label, .Label) + 18
+	r := rl.Rectangle{clamp(p.x - w / 2, plot.x - CORNER, plot.x + plot.width + CORNER - w), p.y - reach - H, w, H}
+	below := r.y < plot.y
+	if below { r.y = p.y + reach }
+	raised(r, color, 6)
+	tip := p.x
+	if below {
+		rl.DrawTriangle({tip, r.y - POINT}, {tip - POINT, r.y + 1}, {tip + POINT, r.y + 1}, rl.ColorLerp(color, rl.WHITE, theme.lift))
+	} else {
+		rl.DrawTriangle({tip, r.y + H + POINT}, {tip + POINT, r.y + H - 1}, {tip - POINT, r.y + H - 1}, rl.ColorLerp(color, rl.BLACK, theme.drop))
+	}
+	text(r, label, theme.bg, .Label, .Center)
 }
 
 @(private="file")
