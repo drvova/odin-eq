@@ -624,7 +624,7 @@ shape :: proc(x, y: f32) {
 	for range, i in dsp.Tilt_Range {
 		cell := rl.Rectangle{box.x + f32(i) * box.width / 3, box.y, box.width / 3, box.height}
 		on := app.eq.tilt_range == range
-		pressed, over := segment({"tilt-range", i}, cell, on, theme.accent, FRAME_RADIUS, frame_ends(i, len(dsp.Tilt_Range)))
+		pressed, over := segment({"tilt-range", i}, cell, on, theme.accent, FRAME_RADIUS)
 		if pressed { app.eq.tilt_range = range }
 		if over { tooltip(tips[range]) }
 		// Outside its span the tilt levels off.

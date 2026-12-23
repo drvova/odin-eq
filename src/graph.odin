@@ -265,7 +265,7 @@ band_card :: proc(r: rl.Rectangle, i: int) {
 	for type, j in ([3]dsp.Filter_Type{.Low_Shelf, .Peak, .High_Shelf}) {
 		cell := rl.Rectangle{types.x + f32(j) * 41, types.y, 41, types.height}
 		on := b.type == type
-		if pressed, _ := segment({"card-type", j}, cell, on, color, FRAME_RADIUS, frame_ends(j, 3)); pressed { b.type = type }
+		if pressed, _ := segment({"card-type", j}, cell, on, color, FRAME_RADIUS); pressed { b.type = type }
 		shape := inset(cell, 11.5, 8)
 		if type == .Peak { shape.y += 5 }
 		draw_filter_shape(shape, type, 10 if type == .Peak else 5, 1.2, color if on else theme.muted, 1.8)

@@ -264,26 +264,6 @@ rounded :: proc(r: rl.Rectangle, color: rl.Color, radius: f32 = 6) {
 	rl.DrawRectangleRounded(area, clamp(2 * radius / min(area.width, area.height), 0, 1), 8, color)
 }
 
-End :: enum { Left, Right }
-BOTH_ENDS :: bit_set[End]{.Left, .Right}
-
-// Rounds only the corners at the given ends, for a cell that fills part of a rounded frame.
-rounded_ends :: proc(r: rl.Rectangle, color: rl.Color, radius: f32, ends: bit_set[End]) {
-	if ends == BOTH_ENDS { rounded(r, color, radius); return }
-	area := on_pixels(r)
-	left, right := radius if .Left in ends else 0, radius if .Right in ends else 0
-	rl.DrawRectangleRec({area.x + left, area.y, area.width - left - right, area.height}, color)
-	side :: proc(x, y, h, radius: f32, color: rl.Color, centre_x, from: f32) {
-		rl.DrawRectangleRec({x, y + radius, radius, h - 2 * radius}, color)
-		upper := from if from == 180 else 270
-		lower := f32(90) if from == 180 else 0
-		rl.DrawCircleSector({centre_x, y + radius}, radius, upper, upper + 90, 8, color)
-		rl.DrawCircleSector({centre_x, y + h - radius}, radius, lower, lower + 90, 8, color)
-	}
-	if left > 0 { side(area.x, area.y, area.height, radius, color, area.x + radius, 180) }
-	if right > 0 { side(area.x + area.width - radius, area.y, area.height, radius, color, area.x + area.width - radius, 0) }
-}
-
 // A border inside the edge of a fill with the same radius. raylib's own rounded lines
 // leave a pixel of the fill outside them.
 outline :: proc(r: rl.Rectangle, color: rl.Color, radius: f32 = 6, thickness: f32 = 1) {
@@ -332,10 +312,10 @@ clicked :: proc(id: Id, r: rl.Rectangle) -> bool {
 
 // The background of a borderless control under the pointer, stronger while pressed. Drawn
 // before the control's content.
-highlight :: proc(id: Id, r: rl.Rectangle, radius: f32 = 6, ends := BOTH_ENDS) -> (hot: bool) {
+highlight :: proc(id: Id, r: rl.Rectangle, radius: f32 = 6) -> (hot: bool) {
 	down := ui.active == id
 	hot = hovered(r) || down
-	if hot { rounded_ends(r, fade(theme.muted, 0.22 if down else 0.12), radius, ends) }
+	if hot { rounded(r, fade(theme.muted, 0.22 if down else 0.12), radius) }
 	return
 }
 
@@ -446,18 +426,12 @@ checkbox :: proc(id: Id, r: rl.Rectangle, value: ^bool, label, tip: string) -> b
 
 FRAME_RADIUS :: 8
 
-// Cell `i` of `count` in a frame. Cells fill the frame, so their highlight reaches its border
-// and, at both ends, follows its curve.
-frame_ends :: proc(i, count: int) -> (ends: bit_set[End]) {
-	if i == 0 { ends += {.Left} }
-	if i == count - 1 { ends += {.Right} }
-	return
-}
-
-segment :: proc(id: Id, cell: rl.Rectangle, on: bool, tint: rl.Color, radius: f32 = 6, ends := BOTH_ENDS) -> (pressed, hot: bool) {
+// Cells fill their frame and share its radius, so a highlight reaches the border and follows
+// its curve at both ends.
+segment :: proc(id: Id, cell: rl.Rectangle, on: bool, tint: rl.Color, radius: f32 = 6) -> (pressed, hot: bool) {
 	hot = hovered(cell) || ui.active == id
 	pressed = clicked(id, cell)
-	if on { rounded_ends(cell, fade(tint, 0.24 if hot else 0.16), radius, ends) } else { highlight(id, cell, radius, ends) }
+	if on { rounded(cell, fade(tint, 0.24 if hot else 0.16), radius) } else { highlight(id, cell, radius) }
 	return
 }
 
@@ -475,7 +449,7 @@ segmented :: proc(id: Id, r: rl.Rectangle, selected: ^int, labels: []string, tin
 		left = right
 		on := i == selected^
 		if !enabled { text(cell, label, fade(theme.faint, 0.6), .Body, .Center); continue }
-		pressed, hot := segment({id.name, id.index * 10 + i}, cell, on, color, FRAME_RADIUS, frame_ends(i, len(labels)))
+		pressed, hot := segment({id.name, id.index * 10 + i}, cell, on, color, FRAME_RADIUS)
 		if pressed && !on { selected^ = i; changed = true }
 		text(cell, label, color if on else (theme.text if hot else theme.muted), .Body, .Center)
 	}
