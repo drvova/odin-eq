@@ -471,7 +471,7 @@ glow :: proc(r: rl.Rectangle, radius: f32, color: rl.Color) {
 // more than the radius.
 @(private="file")
 feather :: proc(r: rl.Rectangle, radius, reach: f32, color: rl.Color) {
-	BANDS :: 4
+	BANDS, CORNER :: 4, 11 // points to a corner of a perimeter
 	strength :: proc(color: rl.Color, band: int) -> rl.Color {
 		left := 1 - f32(band) / BANDS
 		return {color.r, color.g, color.b, u8(f32(color.a) * left * left)}
@@ -484,12 +484,15 @@ feather :: proc(r: rl.Rectangle, radius, reach: f32, color: rl.Color) {
 		near, far := reach * f32(band) / BANDS, reach * f32(band + 1) / BANDS
 		near_color, far_color := strength(color, band), strength(color, band + 1)
 		if reach < 0 { near, far, near_color, far_color = far, near, far_color, near_color } // `far` is the outer ring
-		for p, i in edge {
-			next := (i + 1) % len(edge)
-			point(p + outwards[i] * far, far_color)
-			point(p + outwards[i] * near, near_color)
+		for i := 0; i < len(edge); {
+			// Every other point of a corner is enough for a soft edge.
+			corner_end := i % CORNER == CORNER - 1
+			next := (i + (1 if corner_end else 2)) % len(edge)
+			point(edge[i] + outwards[i] * far, far_color)
+			point(edge[i] + outwards[i] * near, near_color)
 			point(edge[next] + outwards[next] * near, near_color)
 			point(edge[next] + outwards[next] * far, far_color)
+			i += 1 if corner_end else 2
 		}
 	}
 	rlgl.End()
@@ -505,11 +508,17 @@ cast_shadow :: proc(r: rl.Rectangle, radius, drop, reach, strength: f32) {
 	feather(area, radius, reach, color)
 }
 
+// The light that the top edge of `area` catches on the panel above it.
+@(private="file")
+shine_above :: proc(area: rl.Rectangle, radius, reach, strength: f32) {
+	feather({area.x, area.y - 1, area.width, area.height / 2}, min(radius, area.height / 4), reach, fade(rl.WHITE, strength))
+}
+
 // What a key does to the panel it sits in: light above it, a shadow below, a seam around it.
 @(private="file")
 seat :: proc(r: rl.Rectangle, radius: f32, down := false) {
 	area := on_pixels(r)
-	if !down { feather({area.x, area.y - 1, area.width, area.height / 2}, min(radius, area.height / 4), 9, fade(rl.WHITE, theme.shine)) }
+	if !down { shine_above(area, radius, 9, theme.shine) }
 	cast_shadow(r, radius, 2 if down else 4, 5 if down else 9, theme.shadow)
 	rounded(inset(area, -1.5, -1.5), fade(rl.BLACK, theme.seam), radius + 1.5)
 }
@@ -552,7 +561,13 @@ raised :: proc(r: rl.Rectangle, fill: rl.Color, radius: f32, down := false, fram
 }
 
 // A recess in the panel that holds a value or a choice.
-sunken :: proc(r: rl.Rectangle, radius: f32, hot := false) { raised(r, lit(theme.well, hot), radius, down = true) }
+sunken :: proc(r: rl.Rectangle, radius: f32, hot := false) {
+	area := on_pixels(r)
+	shine_above(area, radius, min(area.height / 3, 7), theme.shine * 0.7)
+	cast_shadow(r, radius, 1, min(area.height / 4, 4), theme.shadow * 0.6)
+	raised(r, lit(theme.well, hot), radius, down = true)
+	feather(area, radius, -min(radius, 5), fade(rl.BLACK, theme.shadow * 0.7)) // from its walls
+}
 
 // The fill of a control that is on, faint enough for a label in `tint` to stay readable.
 tinted :: proc(tint: rl.Color) -> rl.Color { return rl.ColorLerp(theme.well, tint, 0.1 if app.light else 0.26) }
