@@ -44,6 +44,7 @@ draw_spectrum :: proc(plot: rl.Rectangle) {
 		db := 10 * math.log10(max(power * 4 / (0.375 * FFT_SIZE * FFT_SIZE), 1e-12))
 		level = max(db - FLOOR_DB, level - fall, 0)
 		height := plot.height * f32(min(level / -FLOOR_DB, 1))
-		rl.DrawRectangleRec({plot.x + f32(i) * step + 1, plot.y + plot.height - height, step - 2, height}, fade(theme.tone, 0.16))
+		left, right := snap(plot.x + f32(i) * step) + 1, snap(plot.x + f32(i + 1) * step) - 1
+		rl.DrawRectangleRec({left, plot.y + plot.height - height, right - left, height}, fade(theme.tone, 0.16))
 	}
 }

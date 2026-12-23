@@ -296,7 +296,11 @@ legend :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 		entry(&x, r, readout_left - 16, original, theme.original if visible && shown(.Original) else theme.faint)
 	}
 	if app.bounds[0] != nil {
-		toggled(.Bounds, {x - 6, r.y, text_width("Bounds") + 12, r.height})
+		toggled(.Bounds, {x - 6, r.y, text_width("Bounds") + 37, r.height})
+		swatch := rl.Rectangle{x, mid - 5, 18, 10}
+		rounded(swatch, fade(theme.muted, 0.3 if shown(.Bounds) else 0.1), 2)
+		outline(swatch, fade(theme.muted, 0.7 if shown(.Bounds) else 0.3), 2)
+		x += 25
 		text({x, r.y, 60, r.height}, "Bounds", theme.text if shown(.Bounds) else theme.faint)
 		x += text_width("Bounds") + 10
 		number_field({"bounds-offset", 0}, {x, r.y, 66, r.height}, &app.bounds_offset, -dsp.GAIN_MAX, dsp.GAIN_MAX, .Decibels)
@@ -310,7 +314,7 @@ legend :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 		append(&items, "Add a headphone…", "Hide all" if shown(.Compared) else "Show all")
 		for o in app.overlays { append(&items, fmt.tprintf("Remove %s", filepath.stem(o.path))) }
 		w := text_width(label) + 36
-		if choice, _ := dropdown({"overlays", 0}, {x - 8, r.y, w, r.height}, label, items[:]); choice == 0 {
+		if choice, _ := dropdown({"overlays", 0}, {x - 8, r.y, w, r.height}, label, items[:], divider = 2); choice == 0 {
 			open_overlay()
 		} else if choice == 1 {
 			app.hidden ~= {.Compared}

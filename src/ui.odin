@@ -209,7 +209,6 @@ text_width :: proc(s: string, size := Font_Size.Body) -> f32 {
 	return rl.MeasureTextEx(ui.fonts[size], strings.clone_to_cstring(s, context.temp_allocator), FONT_PX[size], TRACKING[size]).x
 }
 
-@(private="file")
 snap :: proc(v: f32) -> f32 { return math.round(v * ui.font_scale) / ui.font_scale }
 
 // Draws text centred vertically in `r`.

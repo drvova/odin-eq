@@ -647,14 +647,23 @@ overlay_color :: proc(index: int) -> rl.Color {
 @(private="file")
 draw_legend :: proc(plot: rl.Rectangle) {
 	if len(app.overlays) == 0 || !shown(.Compared) { return }
-	WIDTH :: 220
-	r := rl.Rectangle{plot.x + plot.width - WIDTH - 10, plot.y + 8, WIDTH, 18}
+	ROW, SWATCH, PAD :: 20, 24, 10
+	measured := app.measurement != nil && shown(.Measurement)
+	names, rows := f32(0), len(app.overlays)
+	for o in app.overlays { names = max(names, text_width(filepath.stem(o.path), .Small)) }
+	if measured { names = max(names, text_width(filepath.stem(app.measurement_path), .Small)); rows += 1 }
+	width := min(SWATCH + names + 1, plot.width / 3)
+	// The curves stay visible behind it, but do not run through the names.
+	panel := rl.Rectangle{plot.x + plot.width - width - 2 * PAD - 8, plot.y + 8, width + 2 * PAD, f32(rows) * ROW + 12}
+	rounded(panel, fade(theme.bg, 0.8), FRAME_RADIUS)
+	outline(panel, theme.line, FRAME_RADIUS)
+	r := rl.Rectangle{panel.x + PAD, panel.y + 7, width, 18}
 	entry :: proc(r: ^rl.Rectangle, name: string, color: rl.Color) {
 		rl.DrawRectangleRec({r.x, r.y + 8, 16, 2}, color)
-		text_fitted({r.x + 24, r.y, r.width - 24, r.height}, name, theme.text, .Small)
-		r.y += 20
+		text_fitted({r.x + SWATCH, r.y, r.width - SWATCH, r.height}, name, theme.text, .Small)
+		r.y += ROW
 	}
-	if app.measurement != nil && shown(.Measurement) { entry(&r, filepath.stem(app.measurement_path), theme.result) }
+	if measured { entry(&r, filepath.stem(app.measurement_path), theme.result) }
 	for o, i in app.overlays { entry(&r, filepath.stem(o.path), overlay_color(i)) }
 }
 
