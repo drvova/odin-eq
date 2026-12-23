@@ -15,6 +15,14 @@ WINDOW_TITLE :: "Odin EQ"
 @(private="file")
 handle :: proc() -> win.HWND { return win.HWND(rl.GetWindowHandle()) }
 
+// Opt the process into per-monitor DPI awareness so that WindowScaleDPI
+// reports the real display scale instead of the system default. Combined
+// with WINDOW_HIGHDPI, the backbuffer is sized in physical pixels
+// and `GetRenderWidth` / `GetRenderHeight` is the honest layout frame.
+enable_dpi_awareness :: proc() {
+	if !win.SetProcessDpiAwarenessContext(win.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) { win.SetProcessDPIAware() }
+}
+
 window_init_frame :: proc() {
 	hwnd := handle()
 	original_proc = transmute(win.WNDPROC)win.SetWindowLongPtrW(hwnd, win.GWLP_WNDPROC, transmute(win.LONG_PTR)win.WNDPROC(frame_proc))
@@ -48,6 +56,12 @@ work_area :: proc "contextless" (hwnd: win.HWND) -> win.RECT {
 	return info.rcWork
 }
 
+// False for the setup wizard, whose size is fixed.
+@(private="file")
+resizable :: proc "contextless" (hwnd: win.HWND) -> bool {
+	return u32(win.GetWindowLongPtrW(hwnd, win.GWL_STYLE)) & u32(win.WS_THICKFRAME) != 0
+}
+
 @(private="file")
 border_px :: proc "contextless" (hwnd: win.HWND) -> i32 {
 	dpi := win.GetDpiForWindow(hwnd)
@@ -68,6 +82,7 @@ frame_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, 
 		}
 		return 0
 	case win.WM_GETMINMAXINFO:
+		if !resizable(hwnd) { break }
 		result := win.CallWindowProcW(original_proc, hwnd, msg, wparam, lparam)
 		area, scale := work_area(hwnd), f32(win.GetDpiForWindow(hwnd)) / 96
 		(^win.MINMAXINFO)(uintptr(lparam)).ptMinTrackSize = {
@@ -76,7 +91,7 @@ frame_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, 
 		}
 		return result
 	case win.WM_NCHITTEST:
-		if win.IsZoomed(hwnd) { return win.HTCLIENT }
+		if win.IsZoomed(hwnd) || !resizable(hwnd) { return win.HTCLIENT }
 		x, y := i32(i16(lparam & 0xFFFF)), i32(i16((lparam >> 16) & 0xFFFF))
 		r: win.RECT
 		win.GetWindowRect(hwnd, &r)
@@ -101,7 +116,7 @@ frame_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, 
 window_drag_area :: proc(r: rl.Rectangle) {
 	if !hovered(r) || !rl.IsMouseButtonPressed(.LEFT) { return }
 	now := rl.GetTime()
-	if now - last_bar_press < 0.35 {
+	if now - last_bar_press < 0.35 && resizable(handle()) {
 		last_bar_press = 0
 		window_toggle_maximized()
 		return
@@ -127,12 +142,32 @@ window_close :: proc() { win.PostMessageW(handle(), win.WM_CLOSE, 0, 0) }
 // Two copies would process the sound twice and overwrite each other's settings. Returns
 // true if one is running already, after bringing its window to the front.
 show_running_instance :: proc() -> bool {
-	// Exists for as long as a copy runs; Windows closes the handle with the process.
-	marker := win.CreateEventW(nil, true, false, win.L("Local\\OdinEQ.Running"))
+	marker := win.CreateEventW(nil, true, false, RUNNING_MARKER)
 	if marker == nil || win.GetLastError() != win.ERROR_ALREADY_EXISTS { return false }
-	if window := win.FindWindowW(nil, WINDOW_TITLE); window != nil {
+	if window := running_window(); window != nil {
 		if win.IsIconic(window) { win.ShowWindow(window, win.SW_RESTORE) }
 		win.SetForegroundWindow(window)
 	}
 	return true
+}
+
+// Exists for as long as a copy runs; Windows closes the handle with the process.
+@(private="file") RUNNING_MARKER :: "Local\\OdinEQ.Running"
+
+app_running :: proc() -> bool {
+	marker := OpenEventW(win.SYNCHRONIZE, false, RUNNING_MARKER)
+	if marker == nil { return false }
+	win.CloseHandle(marker)
+	return true
+}
+
+// The window of the copy that runs. The class, which raylib's windows have, keeps an
+// Explorer window showing a folder of the same name from being taken for it.
+running_window :: proc() -> win.HWND { return win.FindWindowW("GLFW30", WINDOW_TITLE) }
+
+foreign import kernel32 "system:Kernel32.lib"
+
+@(private="file", default_calling_convention="system")
+foreign kernel32 {
+	OpenEventW :: proc(access: win.DWORD, inherit: win.BOOL, name: win.LPCWSTR) -> win.HANDLE ---
 }

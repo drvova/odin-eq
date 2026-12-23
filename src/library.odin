@@ -52,7 +52,6 @@ choose_preset_folder :: proc() {
 }
 
 // `ok` is false when the user cancels.
-@(private="file")
 folder_dialog :: proc(title, start: string) -> (path: string, ok: bool) {
 	dialog: ^win.IFileOpenDialog
 	if win.CoCreateInstance(win.CLSID_FileOpenDialog, nil, win.CLSCTX_INPROC_SERVER, win.IID_IFileOpenDialog, (^rawptr)(&dialog)) < 0 {

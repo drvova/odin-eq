@@ -2,6 +2,7 @@ package main
 
 import "core:fmt"
 import "core:math"
+import "core:os"
 import "core:slice"
 import "core:strings"
 import win "core:sys/windows"
@@ -152,18 +153,18 @@ app: App
 revision: int
 
 main :: proc() {
+	removing := slice.contains(os.args, UNINSTALL_FLAG)
+	if INSTALLER || removing { wizard_run(removing); return }
+	run_app(minimized = slice.contains(os.args, MINIMIZED_FLAG))
+}
+
+run_app :: proc(minimized: bool) {
 	if show_running_instance() { return }
 	rl.SetTraceLogLevel(.WARNING)
-	// Opt the process into per-monitor DPI awareness so that WindowScaleDPI
-	// reports the real display scale instead of the system default. Combined
-	// with WINDOW_HIGHDPI below, the backbuffer is sized in physical pixels
-	// and `GetRenderWidth` / `GetRenderHeight` is the honest layout frame.
-	when ODIN_OS == .Windows {
-		if !bool(win.SetProcessDpiAwarenessContext(win.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {
-			win.SetProcessDPIAware()
-		}
-	}
-	rl.SetConfigFlags({.WINDOW_RESIZABLE, .WINDOW_HIGHDPI, .MSAA_4X_HINT, .VSYNC_HINT})
+	enable_dpi_awareness()
+	flags := rl.ConfigFlags{.WINDOW_RESIZABLE, .WINDOW_HIGHDPI, .MSAA_4X_HINT, .VSYNC_HINT}
+	if minimized { flags += {.WINDOW_HIDDEN} } // until it is minimized below, so that it does not flash up
+	rl.SetConfigFlags(flags)
 	rl.InitWindow(1400, 860, WINDOW_TITLE)
 	defer rl.CloseWindow()
 	window_init_frame()
@@ -198,6 +199,7 @@ main :: proc() {
 	defer route_restore()
 	tray_init()
 	defer tray_destroy()
+	if minimized { win.ShowWindow(win.HWND(rl.GetWindowHandle()), win.SW_SHOWMINNOACTIVE) }
 
 	was_focused := true
 	frame_rate: i32

@@ -147,7 +147,6 @@ top_bar :: proc(r: rl.Rectangle) {
 	window_drag_area(r)
 }
 
-@(private="file")
 draw_logo :: proc(r: rl.Rectangle) {
 	points: [25]rl.Vector2
 	for &p, i in points {

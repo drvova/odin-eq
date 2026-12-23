@@ -1,0 +1,5 @@
+// The setup program: the same as EQ, but for its description and a manifest that tells
+// Windows it is an installer that needs no administrator rights.
+#define DESCRIPTION "Odin EQ Setup"
+#include "eq.rc"
+1 24 "setup.manifest"

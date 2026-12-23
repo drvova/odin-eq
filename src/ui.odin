@@ -480,6 +480,21 @@ text_fitted :: proc(r: rl.Rectangle, s: string, color := rl.Color{}, size := Fon
 	}
 }
 
+// Breaks `s` between words into rows as high as `r`, the first one in `r`.
+text_wrapped :: proc(r: rl.Rectangle, s: string, color := rl.Color{}, size := Font_Size.Body) {
+	row, start, end := r, 0, 0 // s[start:end] fits
+	for i in 0 ..= len(s) {
+		if i < len(s) && s[i] != ' ' { continue }
+		if end > start && text_width(s[start:i], size) > r.width {
+			text(row, s[start:end], color, size)
+			row.y += r.height
+			start = end + 1
+		}
+		end = i
+	}
+	text(row, s[start:end], color, size)
+}
+
 // Draws "12.3 dB" with the unit smaller and fainter than the number.
 quantity :: proc(r: rl.Rectangle, s: string, color := rl.Color{}, align := Align.Center) {
 	split := strings.last_index_byte(s, ' ')

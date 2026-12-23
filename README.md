@@ -28,6 +28,14 @@ used before. The settings turn this off. The volume stays yours to set; the stat
 shows it when it is below 100%. If you pick another output in Windows
 meanwhile, EQ leaves it alone until you turn EQ off and on again.
 
+## Install
+
+Run `odin-eq-setup.exe`. It installs for your account only and needs no administrator
+rights. Run a newer one to update, or the same one to change the folder or shortcuts;
+settings and presets stay. Remove EQ under *Installed apps* in Windows.
+
+The setup is not signed, so Windows may warn about an unknown publisher.
+
 ## Controls
 
 | Action | Input |
@@ -146,13 +154,17 @@ Requires Odin and the Visual Studio 2022 C++ build tools.
     build.bat          build\eq.exe
     build.bat run      build and launch
     build.bat test     run the tests
+    build.bat setup    build, and pack it into build\odin-eq-setup.exe
+
+The version number is in `src/eq.rc`.
 
 ## Layout
 
 - `src/dsp`: filters, FFT convolution, upsampling, presets, curves. No device or UI code.
 - `src/audio`: capture, clock correction, shared and exclusive output, tone generator.
 - `driver`: the optional virtual output device (C++, Windows Driver Kit).
-- `src`: application state and interface (raylib).
+- `src`: application state and interface (raylib). `install.odin` and `wizard.odin` are the
+  setup program, which is EQ itself built with `INSTALLER` on, and the uninstaller in `eq.exe`.
 - `src/assets`: Instrument Sans (OFL), Lucide icons (ISC) and the program's icon, built into the exe.
 
 ## Limits

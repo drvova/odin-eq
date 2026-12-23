@@ -465,7 +465,6 @@ session_autosave :: proc() {
 }
 
 // Replaces a file in one step: a crash or power cut leaves the old or the new one, never a part.
-@(private="file")
 replace_file :: proc(path: string, data: []byte) -> bool {
 	temporary := fmt.tprintf("%s.new", path)
 	file, err := os.create(temporary)
