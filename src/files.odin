@@ -17,10 +17,11 @@ import "dsp"
 @(private="file") IMPULSE_FILTER :: "Impulse response (*.wav)\x00*.wav\x00All files\x00*.*\x00\x00"
 @(private="file") CURVE_FILTER  :: "Frequency response (*.csv, *.txt)\x00*.csv;*.txt\x00All files\x00*.*\x00\x00"
 
-// Returns "" when cancelled. The result lives in the temporary allocator.
+// `name` is what a save suggests. Returns "" when cancelled. The result lives in the temporary allocator.
 @(private="file")
-file_dialog :: proc(save: bool, title, filter: string, extension := "txt", folder := "") -> string {
+file_dialog :: proc(save: bool, title, filter: string, extension := "txt", folder := "", name := "") -> string {
 	path: [win.MAX_PATH_WIDE]u16
+	_ = win.utf8_to_utf16(path[:len(path) - 1], name)
 	info := win.OPENFILENAMEW{
 		lStructSize = size_of(win.OPENFILENAMEW),
 		hwndOwner   = win.HWND(rl.GetWindowHandle()),
@@ -88,7 +89,7 @@ save_preset :: proc() {
 }
 
 save_preset_as :: proc() {
-	if path := file_dialog(true, "Save preset", SAVE_FILTER, folder = preset_folder()); path != "" { write_preset(path) }
+	if path := file_dialog(true, "Save preset", SAVE_FILTER, folder = preset_folder(), name = app.presets[app.preset].name); path != "" { write_preset(path) }
 }
 
 @(private="file")
@@ -287,27 +288,38 @@ load_curve :: proc(curve: ^dsp.Curve, path: string) -> bool {
 	return true
 }
 
-// Writes what the precise filter and the bands do together, one file per sample rate,
-// since a convolver needs the filter at the rate of the music.
-save_precise_wav :: proc() {
-	if !app.precise { warn("First run Auto-EQ in Precise mode; that filter is what gets saved."); return }
-	path := file_dialog(true, "Save as WAV", WAV_FILTER, "wav")
-	if path == "" { return }
-	base := path[:len(path) - 4] if strings.equal_fold(filepath.ext(path), ".wav") else path
-	rates := [?]int{44_100, 48_000, 88_200, 96_000, 176_400, 192_000}
-	names: [len(rates)]string
-	existing := 0
-	for rate, i in rates {
+@(rodata)
+WAV_RATES := [?]int{44_100, 48_000, 88_200, 96_000, 176_400, 192_000}
+
+// The files a WAV export writes, one per sample rate, and how many of them exist.
+precise_names :: proc(base: string) -> (names: [len(WAV_RATES)]string, existing: int) {
+	for rate, i in WAV_RATES {
 		names[i] = fmt.tprintf("%s %d Hz.wav", base, rate)
 		if os.exists(names[i]) { existing += 1 }
 	}
-	if existing > 0 {
+	return
+}
+
+save_precise_wav :: proc() {
+	if !app.precise { warn("First run Auto-EQ in Precise mode; that filter is what gets saved."); return }
+	path := file_dialog(true, "Save as WAV", WAV_FILTER, "wav", name = app.presets[app.preset].name)
+	if path == "" { return }
+	base := path[:len(path) - 4] if strings.equal_fold(filepath.ext(path), ".wav") else path
+	if _, existing := precise_names(base); existing > 0 {
 		// The save dialog only asked about the bare name.
-		question := fmt.tprintf("Replace %d existing files named \"%s … Hz.wav\"?", existing, filepath.base(base))
-		if win.MessageBoxW(win.HWND(rl.GetWindowHandle()), win.utf8_to_wstring(question), "Save as WAV", win.MB_YESNO) != win.IDYES { return }
+		set_string(&app.wav_base, base)
+		app.dialog = .Replace_WAV
+		return
 	}
+	write_precise_wav(base)
+}
+
+// Writes what the precise filter and the bands do together, one file per sample rate,
+// since a convolver needs the filter at the rate of the music.
+write_precise_wav :: proc(base: string) {
+	names, _ := precise_names(base)
 	ahr_db := exported_ahr_db() // it can change while the files are written
-	for rate, i in rates {
+	for rate, i in WAV_RATES {
 		samples := dsp.precise_render(&app.eq, &app.impulse, f64(rate), ahr_db)
 		data := dsp.impulse_format(samples, rate)
 		error := os.write_entire_file(names[i], data)
@@ -318,11 +330,11 @@ save_precise_wav :: proc() {
 	}
 	for b in app.eq.bands[:app.eq.count] {
 		if b.enabled && b.gain != 0 && (b.channel == .Mid || b.channel == .Side) {
-			warn("Saved %d files without the Mid and Side bands, which a stereo WAV can't hold.", len(rates))
+			warn("Saved %d files without the Mid and Side bands, which a stereo WAV can't hold.", len(WAV_RATES))
 			return
 		}
 	}
-	note("Saved %d files, one per sample rate, including your bands and preamp.", len(rates))
+	note("Saved %d files, one per sample rate, including your bands and preamp.", len(WAV_RATES))
 }
 
 open_impulse :: proc() {

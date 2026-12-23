@@ -855,6 +855,7 @@ draw_dialog :: proc(w, h: f32) {
 	case .Stereo_Import:  draw_stereo_import_dialog(w, h)
 	case .Setup:          draw_setup_dialog(w, h)
 	case .Shortcuts:      draw_shortcuts_dialog(w, h)
+	case .Replace_WAV:    draw_replace_wav_dialog(w, h)
 	}
 }
 

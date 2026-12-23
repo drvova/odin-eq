@@ -253,3 +253,17 @@ draw_shortcuts_dialog :: proc(w, h: f32) {
 	}
 	if primary_button({"shortcuts-close", 0}, {r.x + r.width - 140, r.y + r.height - 52, 120, 36}, "Close") { app.dialog = .None }
 }
+
+draw_replace_wav_dialog :: proc(w, h: f32) {
+	r := dialog_frame("Replace existing files?", w, h, 460, 174)
+	text_fitted({r.x + 20, r.y + 50, r.width - 40, 22}, filepath.base(app.wav_base))
+	_, existing := precise_names(app.wav_base)
+	message := fmt.tprintf("%d WAV file%s with this name already exist%s.", existing, "" if existing == 1 else "s", "s" if existing == 1 else "")
+	text({r.x + 20, r.y + 74, r.width - 40, 20}, message, theme.muted, .Small)
+	y := r.y + r.height - 52
+	if button({"replace-cancel", 0}, {r.x + 20, y, 120, 36}, "Cancel") { app.dialog = .None }
+	if primary_button({"replace-apply", 0}, {r.x + r.width - 140, y, 120, 36}, "Replace") {
+		app.dialog = .None
+		write_precise_wav(app.wav_base)
+	}
+}

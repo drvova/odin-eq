@@ -10,7 +10,7 @@ import rl "vendor:raylib"
 import "audio"
 import "dsp"
 
-Dialog :: enum { None, Auto_EQ, Crossfeed, Engine, Settings, Stereo_Import, Setup, Shortcuts }
+Dialog :: enum { None, Auto_EQ, Crossfeed, Engine, Settings, Stereo_Import, Setup, Shortcuts, Replace_WAV }
 
 // A convolution filter, loaded from a file or made by Auto-EQ.
 Filter :: struct {
@@ -97,6 +97,7 @@ App :: struct {
 	right:           dsp.Curve, // nil unless the channels were measured separately
 	overlays:        [dynamic]Overlay,
 	hidden:          bit_set[Curve_Kind; u32],
+	wav_base:        string, // owned; the name the replace dialog asks about, see precise_names
 	import_paths:    [2]string, // owned; files chosen in the left/right import dialog
 	setup:           [2]string, // owned; input and output chosen in the setup dialog
 	target:          dsp.Curve,
