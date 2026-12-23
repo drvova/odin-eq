@@ -36,6 +36,7 @@ Theme :: struct {
 	lift, drop: f32,
 	edge:       [2]rl.Color,
 	shadow:     f32,
+	seam, shine: f32, // around a key: the dark seam, and the light on the panel above it
 	cap:        rl.Color, // handles, which have to stand out more than buttons
 	knob:       rl.Color,
 }
@@ -47,14 +48,14 @@ DARK := Theme{
 	line = {50, 52, 56, 255}, border = {74, 77, 82, 255},
 	grid = {33, 35, 37, 255}, grid_major = {48, 50, 54, 255}, zero = {108, 110, 114, 255},
 	text = {236, 238, 240, 255}, muted = {184, 187, 192, 255}, faint = {134, 138, 144, 255},
-	accent = {110, 231, 192, 255}, accent_fill = {255, 226, 130, 255}, accent_ink = {38, 32, 20, 255},
+	accent = {110, 231, 192, 255}, accent_fill = {255, 233, 150, 255}, accent_ink = {38, 32, 20, 255},
 	result = {255, 219, 131, 255}, original = {185, 169, 226, 255}, tone = {128, 184, 255, 255},
 	good = {98, 214, 174, 255}, warn = {240, 204, 92, 255}, danger = {255, 118, 110, 255},
 	bands = {
 		{121, 209, 164, 255}, {240, 172, 117, 255}, {188, 160, 250, 255}, {98, 207, 200, 255},
 		{239, 152, 115, 255}, {163, 183, 252, 255}, {228, 127, 158, 255},
 	},
-	lift = 0.1, drop = 0.14, edge = {{255, 255, 255, 46}, {0, 0, 0, 90}}, shadow = 0.45, cap = {84, 87, 92, 255}, knob = {26, 27, 29, 255},
+	lift = 0.1, drop = 0.14, edge = {{255, 255, 255, 46}, {0, 0, 0, 90}}, shadow = 0.45, seam = 0.75, shine = 0.13, cap = {84, 87, 92, 255}, knob = {26, 27, 29, 255},
 }
 
 @(private="file", rodata)
@@ -71,7 +72,7 @@ LIGHT := Theme{
 		{29, 108, 76, 255}, {142, 77, 31, 255}, {111, 76, 169, 255}, {20, 105, 107, 255},
 		{155, 68, 32, 255}, {70, 90, 162, 255}, {162, 55, 93, 255},
 	},
-	lift = 0.12, drop = 0.07, edge = {{120, 132, 146, 80}, {90, 102, 116, 150}}, shadow = 0.1, cap = {255, 255, 255, 255}, knob = {255, 255, 255, 255},
+	lift = 0.12, drop = 0.07, edge = {{120, 132, 146, 80}, {90, 102, 116, 150}}, shadow = 0.1, seam = 0.16, shine = 0.9, cap = {255, 255, 255, 255}, knob = {255, 255, 255, 255},
 }
 
 theme: Theme
@@ -407,12 +408,23 @@ perimeter :: proc(r: rl.Rectangle, radius: f32) -> (points: [44]rl.Vector2) {
 	curve := min(radius, r.width / 2, r.height / 2)
 	right, bottom := r.x + r.width - curve, r.y + r.height - curve
 	centres := [4]rl.Vector2{{right, bottom}, {r.x + curve, bottom}, {r.x + curve, r.y + curve}, {right, r.y + curve}}
-	STEPS :: len(points) / 4
-	for &p, i in points {
-		angle := (f32(i / STEPS) + f32(i % STEPS) / (STEPS - 1)) * math.PI / 2
-		p = centres[i / STEPS] + {math.cos(angle), math.sin(angle)} * curve
-	}
+	outwards := directions()
+	for &p, i in points { p = centres[i / (len(points) / 4)] + outwards[i] * curve }
 	return
+}
+
+// Which way is out of the shape at each point of a perimeter. Worked out once.
+@(private="file")
+directions :: proc() -> ^[44]rl.Vector2 {
+	@(static) table: [44]rl.Vector2
+	if table[0] == {} {
+		STEPS :: len(table) / 4
+		for &d, i in table {
+			angle := (f32(i / STEPS) + f32(i % STEPS) / (STEPS - 1)) * math.PI / 2
+			d = {math.cos(angle), math.sin(angle)}
+		}
+	}
+	return &table
 }
 
 @(private="file")
@@ -452,7 +464,66 @@ display :: proc(r: rl.Rectangle) {
 
 // The light that a lit key throws on its panel.
 glow :: proc(r: rl.Rectangle, radius: f32, color: rl.Color) {
-	for i in 1 ..= 4 { rounded(inset(r, -f32(i) * 2, -f32(i) * 2), fade(color, 0.05), radius + f32(i) * 2) }
+	feather(on_pixels(r), radius, 12, fade(color, 0.4))
+}
+
+// Fades from the edge of `r` over `reach`: outwards, or inwards when it is negative, by no
+// more than the radius.
+@(private="file")
+feather :: proc(r: rl.Rectangle, radius, reach: f32, color: rl.Color) {
+	BANDS :: 4
+	strength :: proc(color: rl.Color, band: int) -> rl.Color {
+		left := 1 - f32(band) / BANDS
+		return {color.r, color.g, color.b, u8(f32(color.a) * left * left)}
+	}
+	point :: proc(p: rl.Vector2, c: rl.Color) { rlgl.Color4ub(c.r, c.g, c.b, c.a); rlgl.Vertex2f(p.x, p.y) }
+	rlgl.SetTexture(rlgl.GetTextureIdDefault())
+	rlgl.Begin(rlgl.QUADS)
+	edge, outwards := perimeter(r, radius), directions()
+	for band in 0 ..< BANDS {
+		near, far := reach * f32(band) / BANDS, reach * f32(band + 1) / BANDS
+		near_color, far_color := strength(color, band), strength(color, band + 1)
+		if reach < 0 { near, far, near_color, far_color = far, near, far_color, near_color } // `far` is the outer ring
+		for p, i in edge {
+			next := (i + 1) % len(edge)
+			point(p + outwards[i] * far, far_color)
+			point(p + outwards[i] * near, near_color)
+			point(edge[next] + outwards[next] * near, near_color)
+			point(edge[next] + outwards[next] * far, far_color)
+		}
+	}
+	rlgl.End()
+	rlgl.SetTexture(0)
+}
+
+// A soft shadow of `r`, which falls `drop` lower.
+@(private="file")
+cast_shadow :: proc(r: rl.Rectangle, radius, drop, reach, strength: f32) {
+	area := on_pixels({r.x, r.y + drop, r.width, r.height})
+	color := fade(rl.BLACK, strength)
+	rounded(area, color, radius)
+	feather(area, radius, reach, color)
+}
+
+// What a key does to the panel it sits in: light above it, a shadow below, a seam around it.
+@(private="file")
+seat :: proc(r: rl.Rectangle, radius: f32, down := false) {
+	area := on_pixels(r)
+	if !down { feather({area.x, area.y - 1, area.width, area.height / 2}, min(radius, area.height / 4), 9, fade(rl.WHITE, theme.shine)) }
+	cast_shadow(r, radius, 2 if down else 4, 5 if down else 9, theme.shadow)
+	rounded(inset(area, -1.5, -1.5), fade(rl.BLACK, theme.seam), radius + 1.5)
+}
+
+// A raised control that is pressed, as opposed to a handle or a panel.
+key :: proc(r: rl.Rectangle, fill: rl.Color, radius: f32, down := false) {
+	seat(r, radius, down)
+	raised(r, fill, radius, down)
+}
+
+// A key with a lamp behind it, hottest at its edge.
+lamp_key :: proc(r: rl.Rectangle, radius: f32, down := false) {
+	key(r, theme.accent_fill, radius, down)
+	feather(on_pixels(r), radius, -6, rl.ColorLerp(theme.accent_fill, {255, 110, 0, 255}, 0.2 if app.light else 0.55))
 }
 
 // A control that stands out from its panel, or is pushed into it while `down`. One that
@@ -501,6 +572,7 @@ raised_disc :: proc(centre: rl.Vector2, radius: f32, fill: rl.Color, down := fal
 
 // A round handle with a dot in the colour of what it sets.
 grip :: proc(centre: rl.Vector2, radius: f32, tint: rl.Color, hot, down: bool) {
+	cast_shadow({centre.x - radius, centre.y - radius, 2 * radius, 2 * radius}, radius, 2, 5, theme.shadow)
 	raised_disc(centre, radius, lit(theme.cap, hot), down)
 	rl.DrawCircleV(centre, max(radius * 0.28, 1.8), tint)
 }
@@ -514,6 +586,7 @@ handle :: proc(at: f32, r: rl.Rectangle, tint: rl.Color, id: Id, hot: bool) {
 	x := snap(at)
 	cap := rl.Rectangle{x - WIDTH / 2.0, r.y - 2, WIDTH, r.height + 4}
 	if hot { rounded(inset(cap, -3, -3), fade(tint, 0.25), 6) }
+	cast_shadow(cap, 3.5, 2, 6, theme.shadow)
 	raised(cap, lit(theme.cap, hot), 3.5, ui.active == id)
 	rounded({x - 1, cap.y + 4, 2, cap.height - 8}, tint, 1)
 }
@@ -572,7 +645,7 @@ round_button :: proc(id: Id, centre: rl.Vector2, radius: f32, on: bool, tint: rl
 	if inside || ui.active == id { pressed = clicked(id, r) && inside }
 	if hot { tooltip(tip) }
 	if on && glows { for spread in ([2]f32{5, 3}) { rl.DrawCircleV(centre, radius + spread, fade(tint, 0.12)) } }
-	raised_disc(centre, radius, lit(tinted(tint) if on else theme.field, hot), ui.active == id)
+	key(r, lit(tinted(tint) if on else theme.field, hot), radius, ui.active == id)
 	if on { outline(r, fade(tint, 0.55), radius) }
 	return
 }
@@ -605,7 +678,7 @@ button :: proc(id: Id, r: rl.Rectangle, label: string, on := false, tint := rl.C
 	hot := hovered(r) || ui.active == id
 	result := clicked(id, r)
 	color := tint if (tint != {}) else theme.accent
-	raised(r, lit(tinted(color) if on else theme.field, hot), 7, ui.active == id)
+	key(r, lit(tinted(color) if on else theme.field, hot), 7, ui.active == id)
 	if on { outline(r, fade(color, 0.55), 7) }
 	text_fitted(inset(r, 6, 0), label, color if on else theme.text, .Body, .Center)
 	return result
@@ -619,7 +692,7 @@ primary_button :: proc(id: Id, r: rl.Rectangle, label: string, enabled := true) 
 		return false
 	}
 	result := clicked(id, r)
-	raised(r, theme.accent_fill, 7, ui.active == id)
+	lamp_key(r, 7, ui.active == id)
 	tint_fill(id, r, 7)
 	text(r, label, theme.accent_ink, .Body, .Center)
 	return result
@@ -627,7 +700,7 @@ primary_button :: proc(id: Id, r: rl.Rectangle, label: string, enabled := true) 
 
 // A borderless icon centred in `r`.
 // The key under an icon that shows or hides something, while it is on.
-lit_key :: proc(r: rl.Rectangle, on: bool) { if on { raised(r, tinted(theme.accent), 6) } }
+lit_key :: proc(r: rl.Rectangle, on: bool) { if on { key(r, tinted(theme.accent), 6) } }
 
 icon_button :: proc(id: Id, r: rl.Rectangle, i: Icon, tip := "", color := rl.Color{}, enabled := true, size: f32 = ICON_PX) -> bool {
 	hot := hovered(r) || ui.active == id
@@ -908,6 +981,7 @@ knob :: proc(id: Id, centre: rl.Vector2, radius: f32, value: ^f64, lo, hi, origi
 	}
 	angle := f32(START + SPAN * t)
 	from  := f32(START + SPAN * position(origin, lo, hi, scale))
+	seat({centre.x - radius, centre.y - radius, 2 * radius, 2 * radius}, radius)
 	rl.DrawCircleV(centre, radius + 0.5, theme.well)
 	arc(centre, radius, START, START + SPAN, theme.line)
 	TICKS :: 10 // in the middle and at the ends longer
@@ -1066,7 +1140,7 @@ menu_draw :: proc() {
 }
 
 shadow :: proc(r: rl.Rectangle, radius: f32) {
-	for i in 1 ..= 6 { rounded(inset({r.x, r.y + 4, r.width, r.height}, -f32(i) * 2, -f32(i) * 2), fade(rl.BLACK, 0.012 if app.light else 0.045), radius + f32(i) * 2) }
+	cast_shadow(r, radius, 8, 24, 0.13 if app.light else 0.5)
 }
 
 // ---- Dialogs ----

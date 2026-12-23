@@ -97,7 +97,7 @@ top_bar :: proc(r: rl.Rectangle) {
 	@(static, rodata) imports := []string{"Measurement…", "Left and right measurements…", "Headphone to compare…", "Target…", "Preference bounds…", "Convolution…"}
 	load := rl.Rectangle{x, y, 142, h}
 	picked, _, hot := menu({"import", 0}, load, imports)
-	raised(load, lit(theme.field, hot), 7, ui.active == Id{"import", 0})
+	key(load, lit(theme.field, hot), 7, ui.active == Id{"import", 0})
 	icon({x + 13, mid}, .File_Up, theme.muted)
 	text({x + 27, y, 90, h}, "Measurement")
 	icon({x + 131, mid}, .Chevron_Down, theme.muted, 14)
@@ -372,7 +372,7 @@ band_list :: proc(r: rl.Rectangle) {
 	text({r.x + 18, r.y + 12, 60, 30}, "Bands", theme.text, .Title)
 	text({r.x + 26 + text_width("Bands", .Title), r.y + 13, 40, 30}, fmt.tprint(app.eq.count), theme.muted)
 	add := rl.Rectangle{r.x + r.width - 90, r.y + 12, 72, 30}
-	raised(add, lit(theme.field, hovered(add)), 7, ui.active == Id{"add", 0})
+	key(add, lit(theme.field, hovered(add)), 7, ui.active == Id{"add", 0})
 	icon({add.x + 15, add.y + 15}, .Plus, theme.accent, 14)
 	text({add.x + 30, add.y, 40, 30}, "Add")
 	if clicked({"add", 0}, add) { add_band(1000, 0) }
@@ -651,7 +651,7 @@ compare :: proc(x, y, menu_width: f32) {
 	// A plain key until a comparison lights it.
 	ink := theme.accent_ink if c.enabled else theme.text
 	if c.enabled { glow(r, 8, theme.accent_fill) }
-	raised(r, theme.accent_fill if c.enabled else theme.field, 8, ui.active == Id{"compare", 0})
+	if c.enabled { lamp_key(r, 8, ui.active == Id{"compare", 0}) } else { key(r, theme.field, 8, ui.active == Id{"compare", 0}) }
 	tint_fill({"compare", 0}, r, 8)
 	for side in ([2]f32{-1, 1}) {
 		points: [25]rl.Vector2
