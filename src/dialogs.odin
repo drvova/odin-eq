@@ -9,45 +9,76 @@ import "audio"
 import "dsp"
 
 draw_engine_dialog :: proc(w, h: f32) {
-	r := dialog_frame("Engine", w, h, 560, 292)
-	y := r.y + 56
-	line :: proc(r: rl.Rectangle, y: ^f32, s: string, color: rl.Color) {
-		text_fitted({r.x + 20, y^, r.width - 40, 22}, s, color, .Small)
-		y^ += 24
-	}
-	if app.block.active {
+	Row :: struct { label, value: string, color: rl.Color } // without a label the value takes the whole width
+	rows := make([dynamic]Row, context.temp_allocator)
+	e := app.engine
+	needs_routing := e.running && !app.block.active && !source_is_default()
+	switch {
+	case app.block.active:
 		name := block_holder()
-		line(r, &y, block_status(), theme.warn)
-		line(r, &y, "It uses your input device in exclusive mode, which locks out every other app.", theme.text)
-		y += 6
-		line(r, &y, "To free it, do one of these:", theme.muted)
-		line(r, &y, fmt.tprintf("·  Turn off exclusive mode in the settings of %s.", name), theme.text)
-		if audio.engine_uses_cable(app.source) {
-			line(r, &y, fmt.tprintf("·  Resume playback in %s, or close it.", name), theme.text)
-		} else {
-			line(r, &y, fmt.tprintf("·  Close %s, or set it to play to another device.", name), theme.text)
-		}
+		append(&rows, Row{value = block_status(), color = theme.warn})
+		append(&rows, Row{value = "It uses your input device in exclusive mode, which locks out every other app.", color = theme.text})
+		append(&rows, Row{value = "To free it, do one of these:", color = theme.muted})
+		append(&rows, Row{value = fmt.tprintf("·  Turn off exclusive mode in the settings of %s.", name), color = theme.text})
+		release := "·  Resume playback in %s, or close it." if audio.engine_uses_cable(app.source) else "·  Close %s, or set it to play to another device."
+		append(&rows, Row{value = fmt.tprintf(release, name), color = theme.text})
 		if strings.contains(strings.to_lower(name, context.temp_allocator), "tidal") {
-			line(r, &y, "In TIDAL, also turn off volume normalization; it can change the level after a pause.", theme.text)
+			append(&rows, Row{value = "In TIDAL, also turn off volume normalization; it can change the level after a pause.", color = theme.text})
 		}
-		line(r, &y, "EQ continues by itself within a few seconds.", theme.muted)
-	} else {
+		append(&rows, Row{value = "EQ continues by itself within a few seconds.", color = theme.muted})
+	case !e.running:
 		message, color := engine_status()
-		line(r, &y, message, color)
-		line(r, &y, "EQ starts by itself once the device is back." if app.block.waiting else "Restart the engine if a device is stuck or silent.", theme.muted)
+		append(&rows, Row{value = message, color = color})
+		if app.block.waiting { append(&rows, Row{value = "EQ starts by itself once the device is back.", color = theme.muted}) }
+	case:
+		if needs_routing {
+			append(&rows, Row{value = "Apps are not playing through EQ yet.", color = theme.warn})
+			append(&rows, Row{value = "Send apps to EQ changes the Windows output to the input below. It changes back when EQ stops.", color = theme.muted})
+		}
+		dropouts := audio.engine_dropouts(e)
+		clock := ", clock-synced" if audio.engine_clock_synced(e) else ""
+		append(&rows, Row{"Input", app.source, theme.text})
+		append(&rows, Row{"", fmt.tprintf("%v kHz%s", e.source_rate / 1000, clock), theme.muted})
+		if app.source_volume < 0.995 {
+			append(&rows, Row{"", fmt.tprintf("Its Windows volume is %.0f %%, which makes everything quieter. Set it to 100 %%.", app.source_volume * 100), theme.warn})
+		}
+		append(&rows, Row{"Output", app.output, theme.text})
+		append(&rows, Row{"", fmt.tprintf("%v kHz, %s", e.sample_rate / 1000, output_mode()), theme.muted})
+		append(&rows, Row{"Delay", fmt.tprintf("about %.0f ms", e.latency * 1000), theme.text})
+		append(&rows, Row{"Dropouts", fmt.tprint(dropouts), theme.warn if dropouts > 0 else theme.text})
 	}
+
+	ROW :: 24
+	r := dialog_frame("Engine", w, h, 620, 56 + f32(len(rows)) * ROW + 72)
+	y := r.y + 56
+	labelled := false // from the first label on, values line up beside the labels
+	for row in rows {
+		labelled ||= row.label != ""
+		left: f32 = 104 if labelled else 20
+		text({r.x + 20, y, 80, 22}, row.label, theme.muted, .Small)
+		text_fitted({r.x + left, y, r.width - left - 20, 22}, row.value, row.color, .Small)
+		y += ROW
+	}
+
 	y = r.y + r.height - 52
-	if button({"engine-restart", 0}, {r.x + 20, y, 150, 36}, "Restart engine") {
+	if button({"engine-restart", 0}, {r.x + 20, y, 140, 36}, "Restart engine" if audio_wanted() else "Start engine") {
 		app.dialog = .None
 		stop_audio()
 		refresh_devices()
 		start_audio()
 	}
-	if primary_button({"engine-close", 0}, {r.x + r.width - 140, y, 120, 36}, "Close") { app.dialog = .None }
+	if (needs_routing || app.source_volume < 0.995) && button({"engine-sound", 0}, {r.x + 168, y, 140, 36}, "Sound settings") { open_sound_settings() }
+	right := r.x + r.width - 20
+	if !needs_routing {
+		if primary_button({"engine-close", 0}, {right - 120, y, 120, 36}, "Close") { app.dialog = .None }
+		return
+	}
+	if button({"engine-close", 0}, {right - 240, y, 80, 36}, "Close") { app.dialog = .None }
+	if primary_button({"engine-route", 0}, {right - 152, y, 152, 36}, "Send apps to EQ") { route_now() }
 }
 
 draw_stereo_import_dialog :: proc(w, h: f32) {
-	r := dialog_frame("Import left and right measurements", w, h, 520, 268)
+	r := dialog_frame("Import left and right measurements", w, h, 520, 236)
 	text({r.x + 20, r.y + 48, r.width - 40, 20}, "For headphones measured per channel. Level differences are kept.", theme.muted, .Small)
 	y := r.y + 82
 	for name, side in ([2]string{"Left", "Right"}) {

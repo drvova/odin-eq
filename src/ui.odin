@@ -717,7 +717,7 @@ dialog_frame :: proc(title: string, w, h, cw, ch: f32) -> rl.Rectangle {
 
 @(private="file")
 draw_crossfeed_dialog :: proc(w, h: f32) {
-	r := dialog_frame("Crossfeed", w, h, 500, 288)
+	r := dialog_frame("Crossfeed", w, h, 500, 240)
 	y := r.y + 56
 	presets := []string{"Jan Meier", "Chu Moy", "Custom"}
 	selected := 2
@@ -731,9 +731,9 @@ draw_crossfeed_dialog :: proc(w, h: f32) {
 	}
 	y += 56
 	text({r.x + 20, y, 200, 18}, "Cutoff", theme.muted, .Small)
-	if number_field({"cf-cutoff", 0}, {r.x + 20, y + 20, 200, 34}, &app.monitor.cutoff_hz, 300, 2000, .Hertz) {}
-	text({r.x + 240, y, 200, 18}, "Opposite / direct", theme.muted, .Small)
-	if number_field({"cf-feed", 0}, {r.x + 240, y + 20, 200, 34}, &app.monitor.feed_db, -15, -1, .Decibels) {}
+	if number_field({"cf-cutoff", 0}, {r.x + 20, y + 20, 220, 34}, &app.monitor.cutoff_hz, 300, 2000, .Hertz) {}
+	text({r.x + 260, y, 200, 18}, "Opposite / direct", theme.muted, .Small)
+	if number_field({"cf-feed", 0}, {r.x + 260, y + 20, 220, 34}, &app.monitor.feed_db, -15, -1, .Decibels) {}
 	y += 74
 	if toggle({"cf-on", 0}, {r.x + 20, y, 200, 34}, &app.monitor.crossfeed, "Enable crossfeed") {}
 	if primary_button({"cf-close", 0}, {r.x + r.width - 140, y, 120, 34}, "Done") { app.dialog = .None }

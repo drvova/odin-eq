@@ -901,14 +901,14 @@ status_bar :: proc(r: rl.Rectangle) {
 
 	area := rl.Rectangle{r.x + 38, r.y, right - METERS - r.x - 58, r.height}
 	if needs_routing {
-		if button({"sound-settings", 0}, {area.x + area.width - 124, r.y + 4, 124, r.height - 8}, "Sound settings") {
-			win.ShellExecuteW(nil, "open", "ms-settings:sound", nil, nil, win.SW_SHOWNORMAL)
-		}
-		area.width -= 136
+		WIDTH :: 136
+		send := rl.Rectangle{area.x + area.width - WIDTH, r.y + 4, WIDTH, r.height - 8}
+		if hovered(send) { tooltip("Set the Windows output for you, and set it back when EQ stops") }
+		if button({"route", 0}, send, "Send apps to EQ") { route_now() }
+		area.width -= WIDTH + 12
 	}
 	healthy := e.running && !needs_routing && !app.block.active && app.message == ""
 	if app.message != "" { message, color = app.message, theme.warn if app.message_is_warning else theme.text }
-	if healthy { message, color = "Running", theme.text }
 	text_fitted(area, message, color, .Small)
 	details := rl.Rectangle{r.x + 16, r.y + 4, min(text_width(message, .Small) + 28, area.width + 22), r.height - 8}
 	if hovered(details) { tooltip("Engine details") }
@@ -922,11 +922,19 @@ status_bar :: proc(r: rl.Rectangle) {
 		}
 		x := r.x + r.width * 0.3
 		field(&x, r, "IN", fmt.tprintf("%v kHz%s", e.source_rate / 1000, " clock-synced" if audio.engine_clock_synced(e) else ""), theme.muted)
-		field(&x, r, "OUT", fmt.tprintf("%v kHz %s", e.sample_rate / 1000, fmt.tprintf("%d-bit exclusive", audio.encoding_bits(e.exclusive.encoding)) if e.config.exclusive else "shared"), theme.muted)
+		field(&x, r, "OUT", fmt.tprintf("%v kHz %s", e.sample_rate / 1000, output_mode()), theme.muted)
 		field(&x, r, "DELAY", fmt.tprintf("%.0f ms", e.latency * 1000), theme.muted)
+		if app.source_volume < 0.995 { field(&x, r, "INPUT VOLUME", fmt.tprintf("%.0f %%", app.source_volume * 100), theme.warn) }
 		if dropouts := audio.engine_dropouts(e); dropouts > 0 { field(&x, r, "DROPOUTS", fmt.tprint(dropouts), theme.warn) }
 	}
 }
+
+output_mode :: proc() -> string {
+	e := app.engine
+	return fmt.tprintf("%d-bit exclusive", audio.encoding_bits(e.exclusive.encoding)) if e.config.exclusive else "shared"
+}
+
+open_sound_settings :: proc() { win.ShellExecuteW(nil, "open", "ms-settings:sound", nil, nil, win.SW_SHOWNORMAL) }
 
 engine_status :: proc() -> (string, rl.Color) {
 	switch {
@@ -935,15 +943,9 @@ engine_status :: proc() -> (string, rl.Color) {
 	case !app.engine.running:
 		return "Stopped. Capture an unused device, play to your headphones, then press the power button.", theme.muted
 	case !source_is_default():
-		return fmt.tprintf("Running. To hear apps through EQ, set the Windows output to \"%s\".", app.source), theme.warn
+		return "Running, but apps are not playing through EQ yet.", theme.warn
 	}
-	e := app.engine
-	mode := "exclusive" if e.config.exclusive else "shared"
-	dropouts := audio.engine_dropouts(e)
-	synced := " clock-synced" if audio.engine_clock_synced(e) else ""
-	status := fmt.tprintf("Running   ·   in %v kHz%s   ·   out %v kHz %s   ·   64-bit   ·   delay about %.0f ms", e.source_rate / 1000, synced, e.sample_rate / 1000, mode, e.latency * 1000)
-	if dropouts > 0 { return fmt.tprintf("%s   ·   %d dropouts", status, dropouts), theme.warn }
-	return status, theme.muted
+	return "Running", theme.text
 }
 
 @(private="file")

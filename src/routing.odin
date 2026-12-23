@@ -47,6 +47,14 @@ default_output :: proc() -> string {
 	return ""
 }
 
+// The user asks for it, so it also replaces an output chosen in Windows meanwhile.
+route_now :: proc() {
+	app.route = true
+	set_string(&app.route_back, "")
+	route_apply()
+	if source_is_default() { note("Apps now play through EQ. The Windows output changes back when EQ stops.") }
+}
+
 // The user turns EQ on or off, as opposed to a restart.
 toggle_power :: proc() {
 	if audio_wanted() {

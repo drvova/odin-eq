@@ -48,6 +48,7 @@ App :: struct {
 	engine:          ^audio.Engine,
 	source, output:  string, // device names, owned
 	source_caps:     audio.Capabilities,
+	source_volume:   f32, // 0 to 1; see audio.device_volume
 	output_caps:     audio.Capabilities,
 	output_config:   audio.Output_Config,
 	refresh_devices: bool,
@@ -503,8 +504,11 @@ refresh_devices :: proc() {
 }
 
 query_capabilities :: proc() {
-	app.source_caps, app.output_caps = {}, {}
-	if d, ok := audio.engine_find_device(app.engine, app.source); ok { app.source_caps = audio.capabilities_query(d) }
+	app.source_caps, app.output_caps, app.source_volume = {}, {}, 1
+	if d, ok := audio.engine_find_device(app.engine, app.source); ok {
+		app.source_caps = audio.capabilities_query(d)
+		app.source_volume = audio.device_volume(d)
+	}
 	if d, ok := audio.engine_find_device(app.engine, app.output); ok { app.output_caps = audio.capabilities_query(d) }
 }
 

@@ -20,8 +20,10 @@ resampling. It is experimental and has to be signed first; see `driver/README.md
 To go back to normal, set the Windows output to your headphones again. Closing EQ
 stops the audio path, so apps stay silent until you do.
 
-Or turn on *Set the Windows output automatically* in the settings. Starting EQ then does
-step 3 except for the volume, and stopping or closing it returns to the device you used before. If you pick another output in Windows
+Or press *Send apps to EQ* in the status bar. That makes the unused device the default
+output, now and whenever EQ starts, and stopping or closing EQ returns to the device you
+used before. The settings turn this off. The volume stays yours to set; the status bar
+shows it when it is below 100%. If you pick another output in Windows
 meanwhile, EQ leaves it alone until you turn EQ off and on again.
 
 ## Controls
