@@ -163,7 +163,7 @@ UI :: struct {
 	refused:       bool,
 
 	// How far each of these has opened, from 0 to 1; see glide.
-	shown:         struct { tone, list, scrim, dialog, card, menu: f32 },
+	shown:         struct { tone, list, scrim, dialog, card, menu, tip: f32 },
 	eased:         map[Eased_Key]Eased,
 	frame:         int,
 	still:         bool, // no motion: everything opens at once
@@ -174,6 +174,7 @@ UI :: struct {
 	tip:           string, // tooltip text for the current frame
 	tip_at:        rl.Rectangle, // the control it belongs to
 	pointed:       rl.Rectangle, // the last area that `hovered` found under the pointer
+	tip_drawn:     struct { text: string, at: rl.Rectangle }, // owned copy of the last one shown, for its way out
 	tip_since:     f64, // when the pointer came to rest on something with a tooltip
 	tip_seen:      f64, // when there was last a tooltip
 	cursor:        rl.MouseCursor,
@@ -200,7 +201,7 @@ ui_begin :: proc() {
 ui_end :: proc() {
 	menu_draw()
 	draw_tooltip()
-	if ui.menu_open && !ui.menu_seen { ui.menu_open = false }
+	if !ui.menu_seen { ui.menu_open, ui.shown.menu = false, 0 }
 	if !ui.edit_seen { ui.edit = {} }
 	rl.SetMouseCursor(ui.cursor)
 }
@@ -771,24 +772,33 @@ explain :: proc(area: rl.Rectangle, s: string) { if hovered(area) { tooltip(s) }
 draw_tooltip :: proc() {
 	DELAY :: 0.45
 	GRACE :: 0.3 // moving on to the next control this soon needs no new delay
-	if ui.tip == "" || ui_typing() { return }
-	now := rl.GetTime()
-	if now - ui.tip_seen > GRACE { ui.tip_since = now }
-	ui.tip_seen = now
-	if rl.IsMouseButtonDown(.LEFT) { ui.tip_since = now + 1 } // out of the way of a click or drag
-	if now - ui.tip_since < DELAY { return }
-	w := min(math.ceil(text_width(ui.tip, .Small)) + 16, ui.width - 8) // rounding must not cut the text short
+	showing := false
+	if ui.tip != "" && !ui_typing() {
+		now := rl.GetTime()
+		if now - ui.tip_seen > GRACE { ui.tip_since = now }
+		ui.tip_seen = now
+		if rl.IsMouseButtonDown(.LEFT) { ui.tip_since = now + 1 } // out of the way of a click or drag
+		showing = now - ui.tip_since >= DELAY
+	}
+	last := &ui.tip_drawn
+	if showing {
+		if last.text != ui.tip { set_string(&last.text, ui.tip) }
+		last.at = ui.tip_at
+	}
+	glide(&ui.shown.tip, showing)
+	if ui.shown.tip == 0 { return }
+	w := min(math.ceil(text_width(last.text, .Small)) + 16, ui.width - 8) // rounding must not cut the text short
 	// Beside its control, never on it.
 	GAP, HEIGHT :: 7, 26
-	at := ui.tip_at
+	at := last.at
 	r := rl.Rectangle{at.x + (at.width - w) / 2, at.y + at.height + GAP, w, HEIGHT}
 	r.x = snap(clamp(r.x, 4, ui.width - 4 - w))
 	if r.y + r.height > ui.height - 4 { r.y = at.y - GAP - HEIGHT }
-	emerge(1 if ui.still else f32(min((now - ui.tip_since - DELAY) / 0.12, 1)))
+	emerge(ui.shown.tip)
 	shadow(r, 6)
 	raised(r, theme.card, 6)
 	outline(r, theme.border, 6)
-	text_fitted(inset(r, 8, 0), ui.tip, theme.text, .Small)
+	text_fitted(inset(r, 8, 0), last.text, theme.text, .Small)
 }
 
 // A push button; `on` lights it in `tint`.
@@ -1198,7 +1208,7 @@ menu :: proc(id: Id, r: rl.Rectangle, items: []string, right_align := false, sel
 		opened = true
 		ui.menu.owner = id
 	}
-	if ui.menu_open && ui.menu.owner == id {
+	if (ui.menu_open || ui.shown.menu > 0) && ui.menu.owner == id { // also on its way out
 		ui.menu_seen = true
 		ui.menu.anchor = r
 		ui.menu.items = items
@@ -1230,7 +1240,9 @@ dropdown :: proc(id: Id, r: rl.Rectangle, current: string, items: []string, boxe
 
 @(private="file")
 menu_draw :: proc() {
-	if !ui.menu_open || !ui.menu_seen { return }
+	if !ui.menu_seen { return }
+	glide(&ui.shown.menu, ui.menu_open)
+	if ui.shown.menu == 0 { return }
 	ROW :: 32
 	a := ui.menu.anchor
 	width := a.width
@@ -1242,11 +1254,11 @@ menu_draw :: proc() {
 	below, above := ui.height - r.y - 4, a.y - 8
 	overflow := max(r.height - max(below, above), 0)
 	r.height -= overflow
-	glide(&ui.shown.menu, true)
 	slide := 8 * (1 - ui.shown.menu) // away from its button
 	if r.height > below { r.y = a.y - 4 - r.height + slide } else { r.y -= slide }
 	emerge(ui.shown.menu)
-	ui.menu_scroll = clamp(ui.menu_scroll - rl.GetMouseWheelMove() * ROW * 2, 0, overflow)
+	wheel := rl.GetMouseWheelMove() if ui.menu_open else 0
+	ui.menu_scroll = clamp(ui.menu_scroll - wheel * ROW * 2, 0, overflow)
 	shadow(r, 9)
 	rounded(r, theme.card, 9)
 	outline(r, theme.border, 9)
@@ -1256,7 +1268,7 @@ menu_draw :: proc() {
 	for item, i in ui.menu.items {
 		row := rl.Rectangle{r.x + 4, list.y + f32(i) * ROW - ui.menu_scroll, r.width - 8, ROW}
 		if row.y + ROW < list.y || row.y > list.y + list.height { continue }
-		hot := rl.CheckCollisionPointRec(mouse, row) && rl.CheckCollisionPointRec(mouse, list)
+		hot := ui.menu_open && rl.CheckCollisionPointRec(mouse, row) && rl.CheckCollisionPointRec(mouse, list)
 		if warm := warmth({"menu-row", i}, hot); warm > 0 { rounded(row, fade(theme.muted, 0.16 * warm), 5) } // not in the colour of the ticked item
 		if hot {
 			ui.cursor = .POINTING_HAND

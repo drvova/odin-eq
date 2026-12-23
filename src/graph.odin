@@ -28,6 +28,9 @@ Graph :: struct {
 	card_at:      rl.Vector2, // then its place, 0 to 1 across the free space
 	card_corner:  int, // otherwise its place among those card_area tries
 	card_band:    int, // the band that place was chosen for
+	// The band card as last drawn, for its way out. `bands` is how many there were, because
+	// the card of a deleted band has nothing left to show; 0 for none.
+	card_drawn:   struct { at: rl.Rectangle, band, bands: int },
 	card_grab:    rl.Vector2, // while dragging, the pointer within the card
 	// Drag-select
 	selecting:    bool,
@@ -136,8 +139,18 @@ graph :: proc(plot: rl.Rectangle) {
 	draw_nodes(plot)
 	draw_q_arrows(plot)
 	card = card_area(plot)
-	if card == {} { ui.shown.card = 0 } else {
-		glide(&ui.shown.card, true)
+	shown, last := &ui.shown.card, &app.graph.card_drawn
+	glide(shown, card != {})
+	if card == {} {
+		if shown^ == 0 || last.bands == 0 || last.bands != app.eq.count { shown^ = 0 } else {
+			emerge(shown^, {last.at.x + last.at.width / 2, last.at.y + last.at.height / 2}, 0.95)
+			blocked := ui.blocked
+			ui.blocked = true
+			band_card(last.at, last.band)
+			ui.blocked = blocked
+		}
+	} else {
+		last^ = {card, app.selected, app.eq.count if group_size() <= 1 else 0}
 		emerge(ui.shown.card, {card.x + card.width / 2, card.y + card.height / 2}, 0.95)
 		if group_size() > 1 { group_card(card) } else { band_card(card, app.selected) }
 		move_card(plot, card)
