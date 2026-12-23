@@ -1483,8 +1483,9 @@ draw_settings_dialog :: proc(w, h: f32) {
 	y += 28
 	section({x, y, width, 28}, "Sound")
 	y += 32
-	explain({x, y, width, 30}, "Plays the same mix of left and right in both ears")
-	toggle({"mono", 0}, {x, y, width, 30}, &app.monitor.mono, "Mono")
+	explain({x, y, width, 30}, "How far Dim turns the volume down")
+	text({x, y, 200, 30}, "Dim by")
+	number_field({"dim-level", 0}, {r.x + r.width - 20 - 88, y + 1, 88, 28}, &app.monitor.dim_db, -40, -3, .Decibels)
 	y += 36
 	explain({x, y, width, 30}, "Turns the waveform of both channels upside down, at the same level")
 	toggle({"invert", 0}, {x, y, width, 30}, &app.monitor.invert, "Invert polarity")

@@ -55,6 +55,8 @@ The setup is not signed, so Windows may warn about an unknown publisher.
 | Copy, paste bands as text | Ctrl+C, Ctrl+V. Text with a preamp replaces the EQ; bands alone are added to it |
 | All shortcuts | F1 |
 | Bypass | Space |
+| Mute, dim | M, D |
+| Set the volume to a stored level | 1, 2, 3, or the keys above the volume; right-click one to store the present volume |
 | Compare with a reference | **A/B**; choose the reference beside it |
 | Set a knob or slider | Drag; Shift is finer |
 | Undo, redo | Ctrl+Z, Ctrl+Y |
@@ -85,6 +87,15 @@ games and calls.
 
 **Convolution** loads mono or stereo WAV impulse responses (16, 24 or 32-bit PCM, 32
 or 64-bit float), converts them to the source rate and shows their response.
+
+**Listen** plays everything, a mono mix, only the sides (what differs between the channels),
+or one channel alone. It stays on until you change it, and lights up as a reminder.
+
+**Dim** turns the volume down for a moment, by 20 dB unless you change that in the settings.
+
+**Loudness** is measured after EQ and before the volume, following ITU-R BS.1770 and EBU R 128:
+the last 3 seconds, the whole time since the reset, the range between quiet and loud parts, and
+the true peak, which also counts peaks between samples. A test tone counts as music.
 
 **Finding peaks by ear**: play the tone, move the slider to one edge of a peak and
 press Start, move to the other edge and press End, then press Peak to cut it. For a

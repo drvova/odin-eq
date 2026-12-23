@@ -412,6 +412,7 @@ Session :: struct {
 	running:        bool,
 	auto_preamp:    bool,
 	volume_db:      f64,
+	volume_keys:    [3]f64,
 	impulse:        string,
 	exclusive:      bool,
 	upsampling:     int,
@@ -496,6 +497,7 @@ session_save :: proc(only_changes := false) {
 		running     = audio_wanted(),
 		auto_preamp = app.eq.auto_preamp,
 		volume_db   = app.volume_db,
+		volume_keys = app.volume_keys,
 		impulse     = impulse_path,
 		exclusive   = app.output_config.exclusive,
 		upsampling  = app.output_config.factor,
@@ -559,6 +561,7 @@ session_load :: proc() -> (resume: bool) {
 	set_string(&app.source, session.source)
 	set_string(&app.output, session.output)
 	app.volume_db = clamp(session.volume_db, -80, 0)
+	if session.volume_keys != 0 { for db, i in session.volume_keys { app.volume_keys[i] = clamp(db, -80, 0) } } // files from before have none
 	switch session.upsampling {
 	case 2, 4, 8, 16: app.output_config = {true, session.upsampling, session.filter}
 	case:             app.output_config = {session.exclusive, 1, session.filter}
@@ -567,6 +570,8 @@ session_load :: proc() -> (resume: bool) {
 	app.monitor = session.monitor
 	if app.monitor.cutoff_hz == 0 { app.monitor.cutoff_hz = 650 }
 	if app.monitor.feed_db == 0 { app.monitor.feed_db = -9.5 }
+	if app.monitor.dim_db == 0 { app.monitor.dim_db = DIM_DB }
+	if app.monitor.listen < min(audio.Listen) || app.monitor.listen > max(audio.Listen) { app.monitor.listen = .Stereo }
 	if session.channel >= 0 && session.channel < len(dsp.Channel) { app.channel = dsp.Channel(session.channel) }
 	app.export_without_headroom = session.export_without_headroom
 	app.spectrum, app.route = session.spectrum, session.route

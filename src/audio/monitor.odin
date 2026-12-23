@@ -4,9 +4,14 @@ import "core:math"
 
 import "../dsp"
 
+// Which part of the sound to hear. Sides is what differs between the channels.
+Listen :: enum { Stereo, Mono, Sides, Left, Right }
+
 // Listening controls after EQ, independent of EQ bypass. Zero is transparent.
 Monitor :: struct {
-	mute, mono, invert, crossfeed: bool,
+	mute, dim, invert, crossfeed: bool,
+	listen:                      Listen,
+	dim_db:                      f64, // added to the volume while `dim` is on
 	headroom:                    bool, // turn down automatically before clipping
 	balance_db:                  f64, // positive attenuates left, negative attenuates right
 	cutoff_hz, feed_db:          f64, // low-pass corner and opposite/direct ratio in dB at DC
@@ -15,17 +20,15 @@ Monitor :: struct {
 
 @(private)
 Monitor_Target :: struct {
-	gain:       dsp.Frame, // signed, including master volume
+	mix:        [2]dsp.Frame, // how much of left and right each side gets, including master volume
 	headroom:   bool,
-	mono:       f64,
 	pole, feed: f64,
 	g, k:       f64, // warped centre and damping of the inspection band
 }
 
 @(private)
 Monitor_State :: struct {
-	gain:           dsp.Frame,
-	mono:           f64,
+	mix:            [2]dsp.Frame,
 	pole, feed, lp: f64,
 	g, k, wet:      f64,
 	ic1, ic2:       dsp.Frame,
@@ -35,14 +38,20 @@ Monitor_State :: struct {
 @(private)
 monitor_target :: proc(m: Monitor, volume_db, rate: f64) -> (target: Monitor_Target) {
 	if !m.mute {
-		gain := math.pow(10, volume_db / 20)
+		switch m.listen {
+		case .Stereo: target.mix = {{1, 0}, {0, 1}}
+		case .Mono:   target.mix = {{0.5, 0.5}, {0.5, 0.5}}
+		case .Sides:  target.mix = {{0.5, -0.5}, {-0.5, 0.5}}
+		case .Left:   target.mix = {{1, 0}, {0, 0}}
+		case .Right:  target.mix = {{0, 0}, {0, 1}}
+		}
+		gain := math.pow(10, (volume_db + (m.dim_db if m.dim else 0)) / 20)
 		if m.invert { gain = -gain }
-		target.gain = gain
+		for &side in target.mix { side *= gain }
 		if m.balance_db != 0 {
-			target.gain[0 if m.balance_db > 0 else 1] *= math.pow(10, -abs(m.balance_db) / 20)
+			target.mix[0 if m.balance_db > 0 else 1] *= math.pow(10, -abs(m.balance_db) / 20)
 		}
 	}
-	target.mono = 1 if m.mono else 0
 	target.headroom = m.headroom
 	warp :: proc(hz, rate: f64) -> f64 {
 		return math.tan(math.PI * clamp(hz, dsp.FREQ_MIN, min(dsp.FREQ_MAX, 0.49 * rate)) / rate)
@@ -70,19 +79,14 @@ approach :: proc(value: ^f64, goal, alpha: f64) {
 monitor_run :: proc(s: ^Monitor_State, target: Monitor_Target, alpha: f64, block: []dsp.Frame) {
 	if target.g > 0 || s.wet > 0 { inspect_run(s, target, alpha, block) }
 	if target.feed > 0 || s.feed > 0 { crossfeed_run(s, target, alpha, block) }
-	if target.mono == 0 && s.mono == 0 && target.gain == s.gain {
-		if s.gain == (dsp.Frame{1, 1}) { return }
-		for &frame in block { frame *= s.gain }
-		return
-	}
+	steady := target.mix == s.mix
+	if steady && s.mix == ([2]dsp.Frame{{1, 0}, {0, 1}}) { return }
 	for &frame in block {
-		approach(&s.mono, target.mono, alpha)
-		if s.mono > 0 {
-			mid := (frame[0] + frame[1]) * 0.5
-			frame = frame * (1 - s.mono) + mid * s.mono
+		if !steady {
+			for &side, i in s.mix { for &gain, from in side { approach(&gain, target.mix[i][from], alpha) } }
 		}
-		for &gain, side in s.gain { approach(&gain, target.gain[side], alpha) }
-		frame *= s.gain
+		left, right := frame * s.mix[0], frame * s.mix[1]
+		frame = {left[0] + left[1], right[0] + right[1]}
 	}
 }
 

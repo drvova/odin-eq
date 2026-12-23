@@ -814,6 +814,77 @@ filter_labels :: proc() -> []string {
 	return labels
 }
 
+// ---- Listening ----
+
+LISTEN_HEIGHT :: 38 + GAP
+
+// What is heard, how loud the music is, and quick changes of the volume.
+listen_row :: proc(area: rl.Rectangle) {
+	r := inset(area, GAP, GAP / 2)
+	module(r, theme.dock)
+	H :: 28
+	y := r.y + (r.height - H) / 2
+
+	x := r.x + 11
+	text({x, y, 60, H}, "LISTEN", theme.muted, .Label)
+	x += text_width("LISTEN", .Label) + 12
+	WIDTH :: 268
+	explain({x, y, WIDTH, H}, "What you hear: everything, both sides mixed, only what differs between them, or one side alone")
+	listen := int(app.monitor.listen)
+	// Anything but stereo is easy to forget, so it is lit as a warning.
+	if segmented({"listen", 0}, {x, y, WIDTH, H}, &listen, {"Stereo", "Mono", "Sides", "L", "R"}, theme.accent if listen == 0 else theme.warn) { app.monitor.listen = audio.Listen(listen) }
+	x += WIDTH
+
+	// Volume, from the right.
+	right := r.x + r.width - 8
+	DIM, KEY, SPACE :: 58, 66, 6
+	right -= DIM
+	dim := rl.Rectangle{right, y, DIM, H}
+	explain(dim, fmt.tprintf("Turn the volume down by %.0f dB for a moment (D)", -app.monitor.dim_db))
+	if button({"dim", 0}, dim, "Dim", app.monitor.dim, theme.warn) { app.monitor.dim = !app.monitor.dim }
+	right -= 5
+	#reverse for &stored, i in app.volume_keys {
+		right -= KEY + SPACE
+		cell := rl.Rectangle{right, y, KEY, H}
+		if hovered(cell) {
+			tooltip(fmt.tprintf("Set the volume to %s (%d). Right-click to store the present volume here", format_number(stored, .Decibels), i + 1))
+			if rl.IsMouseButtonPressed(.RIGHT) {
+				stored = app.volume_db
+				note("Key %d now sets the volume to %s.", i + 1, format_number(stored, .Decibels))
+			}
+		}
+		if button({"volume-key", i}, cell, format_number(stored, .Decibels), abs(app.volume_db - stored) < 0.05) { app.volume_db = stored }
+	}
+
+	// Loudness, centred in the space between.
+	VALUE, NEXT, RESET :: 42, 22, 28
+	now := audio.engine_loudness(app.engine)
+	Reading :: struct { label, tip: string, value: f64 }
+	readings := [4]Reading{
+		{"SHORT TERM", "Loudness of the last 3 seconds after EQ, before the volume, in LUFS", now.short},
+		{"INTEGRATED", "Loudness since the reset, without the quiet parts, in LUFS. Compare two EQs by it", now.integrated},
+		{"RANGE", "How far the quiet and the loud parts lie apart since the reset, in LU", now.range},
+		{"TRUE PEAK", "Highest peak since the reset, also between samples, in dBTP. Above 0 it can clip at full volume", now.peak},
+	}
+	width := f32(RESET)
+	for reading in readings { width += text_width(reading.label, .Label) + VALUE + NEXT }
+	x += max((right - x - width) / 2, 0)
+	for reading in readings {
+		label := text_width(reading.label, .Label)
+		explain({x, y, label + VALUE, H}, reading.tip)
+		text({x, y, label, H}, reading.label, theme.muted, .Label)
+		value, color := "–", theme.muted
+		if reading.value > audio.NO_LOUDNESS {
+			value, color = fmt.tprintf("%.1f", abs(reading.value)), theme.result
+			if reading.value <= -0.05 { value = fmt.tprintf("−%s", value) }
+			if reading.label == "TRUE PEAK" && reading.value > 0 { color = theme.danger }
+		}
+		text({x + label, y, VALUE, H}, value, color, .Body, .Right) // so that a changing number moves nothing
+		x += label + VALUE + NEXT
+	}
+	if icon_button({"loudness-reset", 0}, {x, y, RESET, H}, .Reset, "Measure from now on", enabled = app.engine.running, size = 14) { audio.engine_loudness_reset(app.engine) }
+}
+
 // ---- Tone generator ----
 
 TONE_HEIGHT :: 92 + GAP

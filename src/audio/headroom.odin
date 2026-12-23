@@ -15,7 +15,7 @@ import "../dsp"
 @(private) LOOKAHEAD :: 96 // source frames, 2 ms at 48 kHz
 
 @(private="file") PEAK_RATE :: 8  // points checked per source frame
-@(private="file") REACH     :: 16 // samples used on either side of a point between two
+@(private)        REACH     :: 16 // samples used on either side of a point between two
 @(private="file") MARGIN    :: 0.001 // interpolation error; exact full scale must not trigger
 
 @(private)
@@ -38,18 +38,21 @@ headroom_init :: proc(h: ^Headroom, source_rate: f64, factor: int) {
 	h.limit, h.gain = 1, 1
 	h.rise = math.pow(10, RISE_DB / 20 * BLOCK / source_rate)
 	h.points = max(PEAK_RATE / factor - 1, 0)
-	for &taps, p in h.between[:h.points] {
-		BETA :: 6.0 // Kaiser window
-		offset := f64(p + 1) / f64(h.points + 1)
-		sum: f64
-		for &tap, i in taps {
-			t := f64(i - REACH + 1) - offset
-			x := t / REACH
-			tap = math.sin(math.PI * t) / (math.PI * t) * dsp.bessel_i0(BETA * math.sqrt(max(1 - x * x, 0)))
-			sum += tap
-		}
-		for &tap in taps { tap /= sum }
+	for &taps, p in h.between[:h.points] { between_taps(&taps, f64(p + 1) / f64(h.points + 1)) }
+}
+
+// The filter that finds the value between two samples, at `offset` of the way to the next.
+@(private)
+between_taps :: proc(taps: ^[2 * REACH]f64, offset: f64) {
+	BETA :: 6.0 // Kaiser window
+	sum: f64
+	for &tap, i in taps {
+		t := f64(i - REACH + 1) - offset
+		x := t / REACH
+		tap = math.sin(math.PI * t) / (math.PI * t) * dsp.bessel_i0(BETA * math.sqrt(max(1 - x * x, 0)))
+		sum += tap
 	}
+	for &tap in taps { tap /= sum }
 }
 
 // Highest level between the samples of past, delay and block, except after the last REACH

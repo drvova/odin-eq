@@ -71,6 +71,7 @@ App :: struct {
 	bypass:          bool,
 	inspect:         bool, // audition only the selected band's area
 	volume_db:       f64,
+	volume_keys:     [3]f64, // levels that a key brings back
 	monitor:         audio.Monitor,
 	compare:         Comparison,
 	tone:            audio.Tone,
@@ -149,6 +150,8 @@ Compile_Key :: struct {
 	revision: int,
 }
 
+DIM_DB :: -20 // until the user sets another level
+
 app: App
 revision: int
 
@@ -175,7 +178,8 @@ run_app :: proc(minimized: bool) {
 	app.graph.range_db = 20
 	app.graph.all_curves = true
 	app.fit_limit, app.fit_bands = 6, 8
-	app.monitor.cutoff_hz, app.monitor.feed_db = 650, -9.5
+	app.monitor.cutoff_hz, app.monitor.feed_db, app.monitor.dim_db = 650, -9.5, DIM_DB
+	app.volume_keys = {-18, -12, -6}
 	app.compare.reference.auto_preamp = true
 	app.tone = {freq = 1000, level_db = -30}
 	app.output_config.factor = 1
@@ -260,7 +264,8 @@ draw :: proc() {
 	glide(&shown.list, !app.list_hidden)
 	main_width := w - snap(SIDE * shown.list)
 	tone_height := snap(TONE_HEIGHT * shown.tone)
-	base := h - DOCK - STATUS - tone_height
+	controls := h - DOCK - STATUS - tone_height
+	base := controls - LISTEN_HEIGHT
 
 	display({GAP, TOP, main_width - GAP * (2 - shown.list / 2), base - TOP - GAP / 2})
 	plot := rl.Rectangle{54, TOP + HEADER, main_width - 80, base - TOP - HEADER - 41}
@@ -279,11 +284,12 @@ draw :: proc() {
 		note("Bands are locked. Click the lock above the list to change them.")
 	}
 	graph_header({0, TOP, main_width, HEADER}, plot)
+	listen_row({0, base, w, LISTEN_HEIGHT})
 	if tone_height > 0 {
 		// It rises from behind the dock.
 		ui.blocked = modal || shown.tone < 1
-		if shown.tone < 1 { rl.BeginScissorMode(0, i32(base), i32(w), i32(tone_height)) }
-		tone_row({0, base, w, TONE_HEIGHT})
+		if shown.tone < 1 { rl.BeginScissorMode(0, i32(controls), i32(w), i32(tone_height)) }
+		tone_row({0, controls, w, TONE_HEIGHT})
 		if shown.tone < 1 { rl.EndScissorMode() }
 		ui.blocked = modal
 	}
@@ -322,6 +328,10 @@ shortcuts :: proc() {
 	case rl.IsKeyPressed(.DELETE): delete_selection()
 	case rl.IsKeyPressed(.SPACE):  toggle_bypass()
 	case rl.IsKeyPressed(.M):      app.monitor.mute = !app.monitor.mute
+	case rl.IsKeyPressed(.D):      app.monitor.dim = !app.monitor.dim
+	case rl.IsKeyPressed(.ONE):    app.volume_db = app.volume_keys[0]
+	case rl.IsKeyPressed(.TWO):    app.volume_db = app.volume_keys[1]
+	case rl.IsKeyPressed(.THREE):  app.volume_db = app.volume_keys[2]
 	case rl.IsKeyPressed(.B):      toggle_comparison()
 	case rl.IsKeyPressed(.T):      toggle_tone_panel()
 	case rl.IsKeyPressed(.I):      app.inspect = app.selected >= 0 && !app.inspect

@@ -264,7 +264,8 @@ draw_shortcuts_dialog :: proc(w, h: f32) {
 		{"", "Listening"},
 		{"Space", "Bypass"},
 		{"B", "Compare"},
-		{"M", "Mute"},
+		{"M, D", "Mute, dim"},
+		{"1, 2, 3", "Set the volume to a stored level"},
 		{"T", "Tone generator"},
 	}
 	ROW, TITLE, COLUMN, GAP :: 28, 36, 340, 32

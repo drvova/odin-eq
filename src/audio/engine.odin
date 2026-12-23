@@ -97,6 +97,7 @@ Engine :: struct {
 
 	tap:             [TAP_FRAMES]f32, // the latest music after EQ as mono, a ring; see engine_tap
 	tap_pos:         u64, // atomic
+	loudness:        Loudness, // of the same music, in stereo
 
 	input_peak:      u32, // atomic f32 bits
 	output_peak:     u32, // atomic f32 bits
@@ -279,6 +280,15 @@ engine_tap :: proc(e: ^Engine, out: ^[TAP_FRAMES]f64) {
 	for &v, i in out { v = f64(e.tap[(start + u64(i)) % TAP_FRAMES]) }
 }
 
+// How loud the music is after EQ and before the volume, since the engine started or the last reset.
+engine_loudness :: proc(e: ^Engine) -> Loudness_Reading {
+	if !e.running { return {NO_LOUDNESS, NO_LOUDNESS, NO_LOUDNESS, NO_LOUDNESS} }
+	at :: proc(e: ^Engine, i: int) -> f64 { return f64(transmute(f32)sync.atomic_load(&e.loudness.shown[i])) }
+	return {at(e, 0), at(e, 1), at(e, 2), at(e, 3)}
+}
+
+engine_loudness_reset :: proc(e: ^Engine) { sync.atomic_store(&e.loudness.reset, true) }
+
 // What automatic headroom currently takes away, in dB: 0 or negative.
 engine_headroom_db :: proc(e: ^Engine) -> f64 {
 	if !e.running { return 0 }
@@ -312,6 +322,7 @@ prepare :: proc(e: ^Engine, impulse: ^dsp.Impulse) {
 	e.headroom_gain = transmute(u32)f32(1)
 	e.input_peak, e.output_peak, e.clipped = 0, 0, 0
 	e.tap = {}
+	loudness_init(&e.loudness, e.source_rate)
 	link_init(&e.link, e.source_rate, LATENCY_SECONDS)
 	generator_init(&e.generator, e.sample_rate)
 	dsp.processor_init(&e.processor, e.sample_rate)
@@ -382,10 +393,12 @@ render_block :: proc(e: ^Engine) {
 
 	generator_run(&e.generator, settings.tone, block)
 	dsp.processor_run(&e.processor, block)
-	for i in 0 ..< BLOCK {
-		frame := block[i * e.config.factor]
+	music: [BLOCK]dsp.Frame
+	for &frame, i in music {
+		frame = block[i * e.config.factor]
 		e.tap[(e.tap_pos + u64(i)) % TAP_FRAMES] = f32((frame[0] + frame[1]) / 2)
 	}
+	loudness_run(&e.loudness, music[:])
 	sync.atomic_store(&e.tap_pos, e.tap_pos + BLOCK)
 	monitor_run(&e.monitor, settings.monitor, e.generator.alpha, block)
 	headroom_run(&e.headroom, settings.monitor.headroom, adjusted, block)
