@@ -206,12 +206,29 @@ draw_setup_dialog :: proc(w, h: f32) {
 	}
 }
 
+// Draws "Ctrl+C, Ctrl+V" as keys, with the alternatives further apart.
+@(private="file")
+draw_keys :: proc(left, y: f32, shortcuts: string) {
+	x, rest := left, shortcuts
+	for shortcut in strings.split_iterator(&rest, ", ") {
+		keys := shortcut
+		for key in strings.split_iterator(&keys, "+") {
+			cap := rl.Rectangle{x, y, max(text_width(key, .Small) + 12, 20), 20}
+			rounded(cap, theme.well, 5)
+			outline(cap, theme.border, 5)
+			text(cap, key, theme.text, .Small, .Center)
+			x += cap.width + 3
+		}
+		x += 7
+	}
+}
+
 draw_shortcuts_dialog :: proc(w, h: f32) {
 	@(static, rodata) keys := [][2]string{
 		{"Tab, Shift+Tab", "Next or previous band"},
 		{"Left, Right", "Frequency"},
 		{"Up, Down", "Gain"},
-		{"Page Up, Page Down", "Q"},
+		{"PgUp, PgDn", "Q"},
 		{"Shift", "Finer steps"},
 		{"Delete", "Delete the selected bands"},
 		{"Ctrl+A, Esc", "Select all, select none"},
@@ -230,8 +247,8 @@ draw_shortcuts_dialog :: proc(w, h: f32) {
 	r := dialog_frame("Keyboard shortcuts", w, h, 460, 56 + f32(len(keys)) * ROW + 66)
 	y := r.y + 52
 	for row in keys {
-		text({r.x + 20, y, 170, ROW}, row[0], theme.accent, .Small)
-		text({r.x + 190, y, r.width - 210, ROW}, row[1], theme.text, .Small)
+		draw_keys(r.x + 20, y + 3, row[0])
+		text({r.x + 190, y, r.width - 210, ROW}, row[1], theme.muted, .Small)
 		y += ROW
 	}
 	if primary_button({"shortcuts-close", 0}, {r.x + r.width - 140, r.y + r.height - 52, 120, 36}, "Close") { app.dialog = .None }

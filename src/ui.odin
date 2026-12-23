@@ -138,6 +138,8 @@ UI :: struct {
 
 	tip:           string, // tooltip text for the current frame
 	tip_at:        rl.Vector2,
+	tip_since:     f64, // when the pointer came to rest on something with a tooltip
+	tip_seen:      f64, // when there was last a tooltip
 	cursor:        rl.MouseCursor,
 }
 
@@ -346,7 +348,14 @@ tooltip :: proc(s: string) { ui.tip = s; ui.tip_at = rl.GetMousePosition() }
 
 @(private="file")
 draw_tooltip :: proc() {
+	DELAY :: 0.45
+	GRACE :: 0.3 // moving on to the next control this soon needs no new delay
 	if ui.tip == "" { return }
+	now := rl.GetTime()
+	if now - ui.tip_seen > GRACE { ui.tip_since = now }
+	ui.tip_seen = now
+	if rl.IsMouseButtonDown(.LEFT) { ui.tip_since = now + 1 } // out of the way of a click or drag
+	if now - ui.tip_since < DELAY { return }
 	w := text_width(ui.tip, .Small) + 16
 	r := rl.Rectangle{ui.tip_at.x + 14, ui.tip_at.y + 18, w, 26}
 	r.x = min(r.x, ui.width - 4 - r.width)
