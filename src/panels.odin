@@ -26,16 +26,14 @@ top_bar :: proc(r: rl.Rectangle) {
 	draw_logo({r.x + 20, mid - 11, 36, 22})
 	text({r.x + 64, y, 50, h}, "Odin", theme.text, .Logo)
 	text({r.x + 65 + text_width("Odin", .Logo), y, 40, h}, "EQ", theme.accent, .Logo)
-	x := r.x + 155
-	divider :: proc(x: ^f32, mid: f32) { rule(x^, mid - 11, mid + 11); x^ += 10 }
+	x := r.x + 165
 
 	// The device and preset menus share whatever the fixed controls leave.
-	FIXED :: 165 + 3 * 21 + 2 * 24 + 50 + 34 + 76 + 148 + 34 + 270
+	FIXED :: 165 + 3 * 21 + 2 * 24 + 50 + 34 + 88 + 148 + 34 + 270
 	field := clamp((r.width - FIXED) / 3, 118, 230)
 
 	names := make([]string, len(app.engine.devices), context.temp_allocator)
 	for d, i in app.engine.devices { names[i] = d.name }
-	divider(&x, mid)
 	device :: proc(id: Id, x: ^f32, y, w, h: f32, glyph: Icon, slot: ^string, empty: string, names: []string, tip: string) {
 		r := rl.Rectangle{x^ - 2, y, w + 24, h}
 		if hovered(r) { tooltip(tip) }
@@ -45,7 +43,7 @@ top_bar :: proc(r: rl.Rectangle) {
 			copy(items, names)
 			items[len(names)] = "Turn exclusive mode off" if app.output_config.exclusive else "Turn exclusive mode on"
 		}
-		choice, opened := dropdown(id, r, slot^ if slot^ != "" else empty, items, color = theme.text if slot^ != "" else theme.muted, lead = 32, divider = len(names))
+		choice, opened := dropdown(id, r, slot^ if slot^ != "" else empty, items, boxed = true, color = theme.text if slot^ != "" else theme.muted, lead = 32, divider = len(names))
 		icon({x^ + 10, y + h / 2}, glyph, theme.muted)
 		if choice >= 0 && choice < len(names) {
 			choose_device(slot, names[choice])
@@ -61,9 +59,7 @@ top_bar :: proc(r: rl.Rectangle) {
 	icon({x + 7, mid}, .Arrow_Right, theme.faint, 14)
 	x += 20
 	device({"output", 0}, &x, y, field, h, .Speaker, &app.output, "Play to", names, "Play to: your headphones or DAC")
-	x += 2
-
-	divider(&x, mid)
+	x += 12
 	thumbnail := rl.Rectangle{x, mid - 9, 46, 18}
 	x += 50
 	@(static, rodata) preset_actions := []string{"Open preset…", "Save preset", "Save preset as…", "Copy as text", "Paste text", "Save as WAV…", "Start over", "Preset folder…"}
@@ -72,7 +68,7 @@ top_bar :: proc(r: rl.Rectangle) {
 	append(&preset_items, ..app.library[:])
 	preset, changed := app.presets[app.preset], preset_changed()
 	label := preset.name if preset.name != "" else "No preset"
-	choice, opened := dropdown({"preset", 0}, {x - 56, y, field + 56, h}, label, preset_items[:], lead = 64, divider = len(preset_actions))
+	choice, opened := dropdown({"preset", 0}, {x - 56, y, field + 56, h}, label, preset_items[:], boxed = true, lead = 64, divider = len(preset_actions))
 	draw_response_thumbnail(thumbnail)
 	if opened { library_refresh() }
 	switch choice {
@@ -87,26 +83,23 @@ top_bar :: proc(r: rl.Rectangle) {
 	case 7: choose_preset_folder()
 	case:    library_load(choice - len(preset_actions))
 	}
-	x += field
+	x += field + 4
 	if icon_button({"save", 0}, {x, mid - 14, 28, 28}, .Save, "Save the changes (Ctrl+S)" if changed && preset.path != "" else "Save preset (Ctrl+S)", theme.accent if changed || preset.name == "" else theme.muted) { save_preset() }
 	if changed { rl.DrawCircleV({x + 25, mid - 10}, 3, theme.accent) }
 	x += 36
 
-	divider(&x, mid)
-	auto := rl.Rectangle{x, y, 68, h}
+	auto := rl.Rectangle{x, y, 80, h}
 	ready := app.measurement != nil
-	if highlight({"auto-eq", 0}, auto) { tooltip("Fit filters to the target" if ready else "Load a measurement first") }
-	if clicked({"auto-eq", 0}, auto) {
+	if hovered(auto) { tooltip("Fit filters to the target" if ready else "Load a measurement first") }
+	if button({"auto-eq", 0}, auto, "Auto-EQ", tint = theme.accent, on = ready) {
 		if ready { app.dialog = .Auto_EQ } else { note("Auto-EQ needs a measurement. Load one first.") }
 	}
-	text(auto, "Auto-EQ", theme.accent if ready else theme.muted, .Body, .Center)
-	x += 76
+	x += 88
 
-	divider(&x, mid)
 	@(static, rodata) imports := []string{"Measurement…", "Left and right measurements…", "Headphone to compare…", "Target…", "Preference bounds…", "Convolution…"}
 	load := rl.Rectangle{x, y, 142, h}
 	picked, _, hot := menu({"import", 0}, load, imports)
-	if hot { rounded(load, fade(theme.muted, 0.12)) }
+	raised(load, lit(theme.field, hot), 7, ui.active == Id{"import", 0})
 	icon({x + 13, mid}, .File_Up, theme.muted)
 	text({x + 27, y, 90, h}, "Measurement")
 	icon({x + 131, mid}, .Chevron_Down, theme.muted, 14)
@@ -118,7 +111,7 @@ top_bar :: proc(r: rl.Rectangle) {
 	case 4: open_bounds()
 	case 5: open_impulse()
 	}
-	x += 146
+	x += 150
 	if icon_button({"refresh", 0}, {x, mid - 14, 28, 28}, .Refresh, "Refresh devices") { app.refresh_devices = true }
 
 	// Right side: app controls, then window controls.
@@ -140,12 +133,14 @@ top_bar :: proc(r: rl.Rectangle) {
 	rule(x, mid - 11, mid + 11)
 	x -= 36
 	if icon_button({"settings", 0}, {x, mid - 14, 28, 28}, .Settings, "Settings") { app.dialog = .Settings }
-	x -= 34
+	x -= 40
 	running := audio_wanted()
-	if icon_button({"power", 0}, {x, mid - 14, 28, 28}, .Power, "Stop" if running else "Start", theme.warn if app.block.active || app.block.waiting else (theme.good if running else theme.muted)) {
-		toggle_power()
-	}
-	x -= 34
+	power := theme.warn if app.block.active || app.block.waiting else (theme.good if running else theme.muted)
+	centre := rl.Vector2{x + 14, mid}
+	if running { for spread in ([2]f32{5, 3}) { rl.DrawCircleV(centre, 15 + spread, fade(power, 0.12)) } }
+	if round_button({"power", 0}, centre, 15, tinted(power) if running else theme.field, "Stop" if running else "Start") { toggle_power() }
+	icon(centre, .Power, power)
+	x -= 40
 	if icon_button({"theme", 0}, {x, mid - 14, 28, 28}, .Sun if app.light else .Moon, "Switch theme (L)") { cycle_theme() }
 
 	window_drag_area(r)
