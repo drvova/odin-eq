@@ -586,10 +586,9 @@ MODULE_RADIUS :: 10
 module :: proc(r: rl.Rectangle, fill: rl.Color) { raised(r, fill, MODULE_RADIUS) }
 
 // The darker strip at the top of a module, which holds its titles.
-HEAD :: 31
-module_head :: proc(r: rl.Rectangle) {
+module_head :: proc(r: rl.Rectangle, height: f32 = 31) {
 	area := inset(on_pixels(r), 1, 1) // inside its edge
-	strip := rl.Rectangle{area.x, area.y, area.width, HEAD - 1}
+	strip := rl.Rectangle{area.x, area.y, area.width, height - 1}
 	bottom := strip.y + strip.height
 	outer := perimeter(area, MODULE_RADIUS - 1)
 	for &p in outer { p.y = min(p.y, bottom) }

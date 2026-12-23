@@ -376,6 +376,7 @@ draw_readout :: proc(r: rl.Rectangle, plot: rl.Rectangle) -> (left: f32) {
 band_list :: proc(r: rl.Rectangle) {
 	back := rl.Rectangle{r.x + GAP / 2, r.y, r.width - 1.5 * GAP, r.height - GAP / 2}
 	module(back, theme.side)
+	module_head(back, 54)
 	r := r
 	r.x += 3
 	r.height -= GAP
@@ -421,9 +422,9 @@ band_list :: proc(r: rl.Rectangle) {
 		return
 	}
 	for column in ([4]struct { x: f32, label: string }{{53, "CH"}, {130, "Hz"}, {194, "dB"}, {248, "Q"}}) {
-		text({r.x + column.x - 20, r.y + 52, 40, 20}, column.label, theme.muted, .Small, .Center)
+		text({r.x + column.x - 20, r.y + 55, 40, 20}, column.label, theme.muted, .Small, .Center)
 	}
-	explain({r.x + 228, r.y + 52, 40, 20}, Q_TIP)
+	explain({r.x + 228, r.y + 55, 40, 20}, Q_TIP)
 
 	FADE :: 28 // rows disappear over this distance where the list goes on
 	overflow := max(0, f32(app.eq.count) * BAND_ROW - list.height)
