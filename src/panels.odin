@@ -27,7 +27,7 @@ top_bar :: proc(r: rl.Rectangle) {
 	x := r.x + 165
 
 	// The device and preset menus share whatever the fixed controls leave.
-	FIXED :: 165 + 3 * 21 + 2 * 24 + 50 + 34 + 88 + 148 + 34 + 270
+	FIXED :: 165 + 3 * 21 + 2 * 24 + 50 + 34 + 88 + 148 + 34 + 308
 	field := clamp((r.width - FIXED) / 3, 118, 230)
 
 	names := make([]string, len(app.engine.devices), context.temp_allocator)
@@ -143,6 +143,8 @@ top_bar :: proc(r: rl.Rectangle) {
 	icon(centre, .Power, power)
 	x -= 40
 	if icon_button({"theme", 0}, {x, mid - 14, 28, 28}, .Sun if app.light else .Moon, "Switch theme (L)") { cycle_theme() }
+	x -= 38
+	if icon_button({"mixer", 0}, {x, mid - 14, 28, 28}, .Sliders, "Volume mixer: the volume of each app (V)") { app.dialog = .Mixer }
 
 	window_drag_area(r)
 }
@@ -1117,7 +1119,6 @@ engine_status :: proc() -> (string, rl.Color) {
 	return "Running", theme.text
 }
 
-@(private="file")
 draw_led_meter :: proc(r: rl.Rectangle, peak, held: f32, clipped: bool) {
 	FLOOR :: -60.0
 	db := 20 * math.log10(max(peak, 1e-6))

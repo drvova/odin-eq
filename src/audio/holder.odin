@@ -5,7 +5,7 @@ import "core:path/filepath"
 import "core:strings"
 import win "core:sys/windows"
 
-// Finds out whether another app holds a device in exclusive mode, and which one.
+// Which apps play to a device, and whether one of them holds it in exclusive mode.
 
 foreign import kernel32 "system:Kernel32.lib"
 
@@ -17,7 +17,7 @@ foreign kernel32 {
 @(private="file") IID_Session_Manager := win.GUID{0x77AA99A0, 0x1BD6, 0x484F, {0x8B, 0xC7, 0x2C, 0x65, 0x4C, 0x9A, 0x9B, 0x6F}}
 @(private="file") IID_Session_Control := win.GUID{0xBFB7FF88, 0x7239, 0x4FC9, {0x8F, 0xA2, 0x07, 0xC9, 0x50, 0xBE, 0x9C, 0x6D}}
 
-@(private="file") Session_State :: enum i32 { Inactive, Active, Expired }
+@(private) Session_State :: enum i32 { Inactive, Active, Expired }
 
 // Whether the device refuses shared streams because an app opened it exclusively.
 // Asking opens a stream without starting it, so don't call this for a cable that no
@@ -43,27 +43,13 @@ device_held :: proc(device: ^Device) -> bool {
 device_holder :: proc(device: ^Device) -> string {
 	com := win.CoInitializeEx(nil, .APARTMENTTHREADED)
 	defer if com >= 0 { win.CoUninitialize() }
-	manager, sessions: ^Object
-	defer { release(&sessions); release(&manager) }
-	if device_activate(cstring16(raw_data(device.id.wasapi[:])), &IID_Session_Manager, &manager) < 0 { return "" }
-	if (proc "system" (^Object, ^^Object) -> win.HRESULT)(manager.vtable[5])(manager, &sessions) < 0 { return "" }
-	count: i32
-	if (proc "system" (^Object, ^i32) -> win.HRESULT)(sessions.vtable[3])(sessions, &count) < 0 { return "" }
-
+	sessions := app_sessions(device)
+	defer app_sessions_free(sessions)
 	found: [Session_State]string
 	several: [Session_State]bool
-	for i in 0 ..< count {
-		session, control: ^Object
-		defer { release(&control); release(&session) }
-		if (proc "system" (^Object, i32, ^^Object) -> win.HRESULT)(sessions.vtable[4])(sessions, i, &session) < 0 { continue }
-		if (proc "system" (^Object, ^win.GUID, ^^Object) -> win.HRESULT)(session.vtable[0])(session, &IID_Session_Control, &control) < 0 { continue }
-		state: Session_State
-		process: u32
-		if (proc "system" (^Object, ^Session_State) -> win.HRESULT)(control.vtable[3])(control, &state) < 0 || state == .Expired { continue }
-		if (proc "system" (^Object, ^u32) -> win.HRESULT)(control.vtable[14])(control, &process) < 0 { continue }
-		system_sounds := (proc "system" (^Object) -> win.HRESULT)(control.vtable[15])(control) == 0
-		if system_sounds || process == 0 || process == win.GetCurrentProcessId() { continue }
-		name := process_name(process)
+	for session in sessions {
+		if session.state == .Expired || session.system || session.process == 0 || session.process == win.GetCurrentProcessId() { continue }
+		name, state := process_name(session.process), session.state
 		switch {
 		case name == "" || (found[state] != "" && found[state] != name): several[state] = true
 		case: found[state] = name
@@ -76,8 +62,47 @@ device_holder :: proc(device: ^Device) -> string {
 	return ""
 }
 
+// A stream, or several sharing one volume, that an app has on a device.
+@(private)
+App_Session :: struct {
+	control: ^Object,
+	state:   Session_State,
+	process: u32,
+	system:  bool, // the sounds of Windows itself
+}
+
+// In the temporary allocator; release them with app_sessions_free. COM must be initialized.
+@(private)
+app_sessions :: proc(device: ^Device) -> []App_Session {
+	list := make([dynamic]App_Session, context.temp_allocator)
+	manager, sessions: ^Object
+	defer { release(&sessions); release(&manager) }
+	if device_activate(cstring16(raw_data(device.id.wasapi[:])), &IID_Session_Manager, &manager) < 0 { return nil }
+	if (proc "system" (^Object, ^^Object) -> win.HRESULT)(manager.vtable[5])(manager, &sessions) < 0 { return nil }
+	count: i32
+	if (proc "system" (^Object, ^i32) -> win.HRESULT)(sessions.vtable[3])(sessions, &count) < 0 { return nil }
+	for i in 0 ..< count {
+		session: ^Object
+		defer release(&session)
+		if (proc "system" (^Object, i32, ^^Object) -> win.HRESULT)(sessions.vtable[4])(sessions, i, &session) < 0 { continue }
+		found: App_Session
+		if (proc "system" (^Object, ^win.GUID, ^^Object) -> win.HRESULT)(session.vtable[0])(session, &IID_Session_Control, &found.control) < 0 { continue }
+		if (proc "system" (^Object, ^Session_State) -> win.HRESULT)(found.control.vtable[3])(found.control, &found.state) < 0 ||
+		   (proc "system" (^Object, ^u32) -> win.HRESULT)(found.control.vtable[14])(found.control, &found.process) < 0 {
+			release(&found.control)
+			continue
+		}
+		found.system = (proc "system" (^Object) -> win.HRESULT)(found.control.vtable[15])(found.control) == 0
+		append(&list, found)
+	}
+	return list[:]
+}
+
+@(private)
+app_sessions_free :: proc(sessions: []App_Session) { for &s in sessions { release(&s.control) } }
+
 // The product description of the program, as Task Manager shows it, or its file name.
-@(private="file")
+@(private)
 process_name :: proc(id: u32) -> string {
 	process := win.OpenProcess(win.PROCESS_QUERY_LIMITED_INFORMATION, false, id)
 	if process == nil { return "" }

@@ -1,6 +1,7 @@
 package main
 
 import "core:fmt"
+import "core:math"
 import "core:path/filepath"
 import "core:strings"
 import rl "vendor:raylib"
@@ -224,6 +225,72 @@ draw_setup_dialog :: proc(w, h: f32) {
 	}
 }
 
+// ---- Volume mixer ----
+
+update_mixer :: proc() {
+	if ui.dialog != .Mixer { audio.mixer_close(&app.mixer); return }
+	device := audio.engine_find_device(app.engine, app.source) or_else nil
+	audio.mixer_update(&app.mixer, device, hold = rl.IsMouseButtonDown(.LEFT))
+	decay := math.pow(10, -24 * rl.GetFrameTime() / 20) // as in update_meters
+	for &a in app.mixer.apps { a.level = max(0 if a.muted else a.peak * a.volume, a.level * decay) }
+}
+
+draw_mixer_dialog :: proc(w, h: f32) {
+	ROW, VISIBLE :: 46, 7
+	apps := app.mixer.apps[:]
+	list_height := f32(clamp(len(apps), 2, VISIBLE)) * ROW
+	r := dialog_frame("Volume mixer", w, h, 600, 41 + 12 + ROW + 34 + list_height + 68)
+	x, y, width := r.x + 20, r.y + 53, r.width - 40
+
+	// How loud everything is afterwards, on the same scale as in the main window.
+	explain({x, y, 150, ROW}, "The volume of EQ itself")
+	mixer_name({x, y, 150, ROW}, "Everything", app.meter_out)
+	wedge({"mixer-volume", 0}, {x + 170, y + 13, 230, 18}, &app.volume_db, -60, 0, theme.accent)
+	number_field({"mixer-volume-value", 0}, {x + 408, y + 11, 76, 24}, &app.volume_db, -80, 0, .Decibels, boxed = false, align = .Right)
+	if button({"mixer-mute", 0}, {x + width - 66, y + 8, 66, 30}, "Mute", app.monitor.mute, theme.danger) { app.monitor.mute = !app.monitor.mute }
+	y += ROW
+	section({x, y, width, 34}, "Apps")
+	y += 34
+
+	list := rl.Rectangle{x - 8, y, width + 16, list_height}
+	if len(apps) == 0 {
+		text({x, y + 20, width, 22}, "No app is playing into EQ", theme.text, .Body, .Center)
+		text_fitted({x, y + 44, width, 20}, fmt.tprintf("Apps appear here once they play to %s.", app.source if app.source != "" else "the captured device"), theme.muted, .Small, .Center)
+	}
+	overflow := max(0, f32(len(apps)) * ROW - list_height)
+	if hovered(list) { app.mixer_scroll -= rl.GetMouseWheelMove() * ROW }
+	app.mixer_scroll = clamp(app.mixer_scroll, 0, overflow)
+	if overflow > 0 { rl.BeginScissorMode(i32(list.x), i32(list.y), i32(list.width), i32(list.height)) }
+	blocked := ui.blocked
+	ui.blocked ||= !hovered(list) && !rl.IsMouseButtonDown(.LEFT) // rows scrolled out of the list take no input
+	for &a, i in apps {
+		row := rl.Rectangle{x, y + f32(i) * ROW - app.mixer_scroll, width, ROW}
+		if row.y + ROW <= list.y || row.y >= list.y + list.height { continue }
+		mixer_name({row.x, row.y, 150, ROW}, a.name, a.level)
+		percent := f64(a.volume) * 100
+		if wedge({"app-volume", i}, {x + 170, row.y + 13, 230, 18}, &percent, 0, 100, theme.faint if a.muted else theme.bands[4]) { audio.mixer_set_volume(&a, f32(percent / 100)) }
+		text({x + 408, row.y + 11, 76, 24}, fmt.tprintf("%.0f %%", percent), theme.muted if a.muted else theme.text, .Body, .Right)
+		if button({"app-mute", i}, {x + width - 66, row.y + 8, 66, 30}, "Mute", a.muted, theme.danger) { audio.mixer_set_muted(&a, !a.muted) }
+	}
+	ui.blocked = blocked
+	if overflow > 0 {
+		rl.EndScissorMode()
+		scroll_mark(r.x + r.width - 10, list.y + 2, list.height - 4, overflow, app.mixer_scroll)
+	}
+	y = r.y + r.height - 52
+	text({x, y, 380, 36}, "Windows keeps these app volumes, also when EQ is closed.", theme.muted, .Small)
+	if primary_button({"mixer-close", 0}, {r.x + r.width - 140, y, 120, 36}, "Done") { app.dialog = .None }
+}
+
+// A name above its level.
+@(private="file")
+mixer_name :: proc(r: rl.Rectangle, name: string, level: f32) {
+	area := rl.Rectangle{r.x, r.y + 6, r.width, 20}
+	text_fitted(area, name)
+	if text_width(name) > area.width { explain(area, name) }
+	draw_led_meter({r.x, r.y + 31, r.width, 5}, level, level, false)
+}
+
 // Draws "Ctrl+C, Ctrl+V" as keys, with the alternatives further apart.
 @(private="file")
 draw_keys :: proc(left, y: f32, shortcuts: string) {
@@ -253,6 +320,7 @@ draw_shortcuts_dialog :: proc(w, h: f32) {
 		{"", "Files and window"},
 		{"Ctrl+O, Ctrl+S", "Open, save"},
 		{"Ctrl+Shift+S", "Save as"},
+		{"V", "Volume mixer"},
 		{"L", "Light or dark"},
 	}
 	@(static, rodata) right := []Row{

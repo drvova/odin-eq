@@ -1401,6 +1401,7 @@ draw_dialog :: proc(w, h: f32) {
 	case .Setup:          draw_setup_dialog(w, h)
 	case .Shortcuts:      draw_shortcuts_dialog(w, h)
 	case .Replace_WAV:    draw_replace_wav_dialog(w, h)
+	case .Mixer:          draw_mixer_dialog(w, h)
 	}
 }
 

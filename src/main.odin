@@ -11,7 +11,7 @@ import rl "vendor:raylib"
 import "audio"
 import "dsp"
 
-Dialog :: enum { None, Auto_EQ, Crossfeed, Engine, Settings, Stereo_Import, Setup, Shortcuts, Replace_WAV }
+Dialog :: enum { None, Auto_EQ, Crossfeed, Engine, Settings, Stereo_Import, Setup, Shortcuts, Replace_WAV, Mixer }
 
 // A convolution filter, loaded from a file or made by Auto-EQ.
 Filter :: struct {
@@ -75,6 +75,8 @@ App :: struct {
 	volume_db:       f64,
 	volume_keys:     [3]f64, // levels that a key brings back
 	monitor:         audio.Monitor,
+	mixer:           audio.Mixer, // filled only while its dialog shows
+	mixer_scroll:    f32,
 	compare:         Comparison,
 	tone:            audio.Tone,
 	tone_open:       bool,
@@ -240,6 +242,7 @@ run_app :: proc(minimized: bool) {
 		if app.dialog == .None { handle_dropped_files() }
 		shortcuts()
 		update_meters()
+		update_mixer()
 		draw()
 		compile()
 		commit_history()
@@ -335,6 +338,7 @@ shortcuts :: proc() {
 	case rl.IsKeyPressed(.TWO):    app.volume_db = app.volume_keys[1]
 	case rl.IsKeyPressed(.THREE):  app.volume_db = app.volume_keys[2]
 	case rl.IsKeyPressed(.B):      toggle_comparison()
+	case rl.IsKeyPressed(.V):      app.dialog = .Mixer
 	case rl.IsKeyPressed(.T):      toggle_tone_panel()
 	case rl.IsKeyPressed(.I):      app.inspect = app.selected >= 0 && !app.inspect
 	case rl.IsKeyPressed(.L):      cycle_theme()

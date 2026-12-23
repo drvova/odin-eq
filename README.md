@@ -57,6 +57,7 @@ The setup is not signed, so Windows may warn about an unknown publisher.
 | Bypass | Space |
 | Mute, dim | M, D |
 | Output A, B or C | F2, F3, F4 |
+| Volume mixer | V |
 | Set the volume to a stored level | 1, 2, 3, or the keys above the volume; right-click one to store the present volume |
 | Compare with a reference | **A/B**; choose the reference beside it |
 | Set a knob or slider | Drag; Shift is finer |
@@ -96,6 +97,10 @@ switching has no pause, which also makes them two complete setups for the same h
 
 **Listen** plays everything, a mono mix, only the sides (what differs between the channels),
 or one channel alone. It stays on until you change it, and lights up as a reminder.
+
+**Volume mixer** (V) sets and mutes each app that plays into EQ, above a fader for everything.
+These are the volumes of the Windows mixer, so Windows keeps them when EQ is closed. An app in
+exclusive mode ignores them.
 
 **Dim** turns the volume down for a moment, by 20 dB unless you change that in the settings.
 
