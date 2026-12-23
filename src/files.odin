@@ -66,9 +66,9 @@ load_preset :: proc(path: string) {
 	complete := skipped == 0 && moved == 0 && strings.equal_fold(filepath.ext(path), ".txt")
 	use_preset(preset_label(path), path if complete else "", state)
 	if moved > 0 {
-		warn("Opened %s. %d band(s) below 20 Hz were moved to 20 Hz, the lowest EQ offers.", filepath.base(path), moved)
+		warn("Opened %s and moved %s up to 20 Hz, the lowest EQ offers.", filepath.base(path), counted(moved, "band"))
 	} else if skipped > 0 {
-		warn("Opened %s, but %d unsupported line(s) were skipped, so it may sound different.", filepath.base(path), skipped)
+		warn("Opened %s, but skipped %s, so it may sound different.", filepath.base(path), counted(skipped, "unsupported line"))
 	} else {
 		note("Opened %s", filepath.base(path))
 	}
@@ -114,7 +114,7 @@ copy_bands :: proc(all := false) {
 	content := dsp.preset_format(part, 0, context.temp_allocator)
 	content = content[strings.index_byte(content, '\n') + 1:] // the preamp; see paste_bands
 	rl.SetClipboardText(strings.clone_to_cstring(content, context.temp_allocator))
-	note("Copied %d band(s) as text.", part.count)
+	note("Copied %s as text.", counted(part.count, "band"))
 }
 
 // Text with a preamp is a whole EQ and replaces this one. Bands alone are added to it.
@@ -143,9 +143,9 @@ paste_bands :: proc() {
 	}
 	skipped += state.count - pasted
 	if skipped > 0 {
-		warn("Pasted %d band(s) and skipped %d other line(s). Check that no filter is missing.", pasted, skipped)
+		warn("Pasted %s and skipped %s. Check that no filter is missing.", counted(pasted, "band"), counted(skipped, "other line"))
 	} else {
-		note("Pasted %d band(s).", pasted)
+		note("Pasted %s.", counted(pasted, "band"))
 	}
 }
 

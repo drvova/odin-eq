@@ -601,6 +601,11 @@ set_string :: proc(slot: ^string, value: string) {
 	slot^ = "" if value == "" else strings.clone(value)
 }
 
+// "1 band", "2 bands".
+counted :: proc(count: int, noun: string) -> string {
+	return fmt.tprintf("%d %s%s", count, noun, "" if count == 1 else "s")
+}
+
 note :: proc(format: string, args: ..any) {
 	set_string(&app.message, fmt.aprintf(format, ..args))
 	app.message_is_warning = false

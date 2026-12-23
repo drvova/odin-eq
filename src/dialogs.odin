@@ -119,8 +119,8 @@ draw_auto_eq_dialog :: proc(w, h: f32) {
 	keep := 0 if app.fit_replace else 1
 	if segmented({"fit-mode", 0}, inner, &keep, {"Clear all", "Keep on top"}) { app.fit_replace = keep == 0 }
 	y += 60
-	effect := fmt.tprintf("Removes all %d bands first.", app.eq.count) if app.fit_replace else
-		fmt.tprintf("Keeps %d bands you added or edited. Replaces the other Auto-EQ results.", own)
+	effect := fmt.tprintf("Removes your %s first.", counted(app.eq.count, "band")) if app.fit_replace else
+		fmt.tprintf("Keeps %s you added or edited. Replaces the other Auto-EQ results.", counted(own, "band"))
 	text({inner.x, y, inner.width, 20}, effect, theme.muted, .Small)
 	y += 32
 
@@ -258,7 +258,7 @@ draw_replace_wav_dialog :: proc(w, h: f32) {
 	r := dialog_frame("Replace existing files?", w, h, 460, 174)
 	text_fitted({r.x + 20, r.y + 50, r.width - 40, 22}, filepath.base(app.wav_base))
 	_, existing := precise_names(app.wav_base)
-	message := fmt.tprintf("%d WAV file%s with this name already exist%s.", existing, "" if existing == 1 else "s", "s" if existing == 1 else "")
+	message := fmt.tprintf("%s with this name already exist%s.", counted(existing, "WAV file"), "s" if existing == 1 else "")
 	text({r.x + 20, r.y + 74, r.width - 40, 20}, message, theme.muted, .Small)
 	y := r.y + r.height - 52
 	if button({"replace-cancel", 0}, {r.x + 20, y, 120, 36}, "Cancel") { app.dialog = .None }

@@ -254,7 +254,7 @@ graph_header :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 	} else {
 		icon({t.x + w - 13, mid}, .Chevron_Down, theme.muted, 14)
 	}
-	if loaded && hot { tooltip("Hide the target" if visible else "Show the target") }
+	if loaded && hot { tooltip(fmt.tprintf("%s %s", "Hide" if visible else "Show", label)) }
 	if clicked({"target", 0}, t) { if loaded { app.hidden ~= {.Target} } else { open_target() } }
 
 	legend({r.x + 21, r.y + 51, r.width, 26}, plot)
@@ -275,15 +275,15 @@ legend :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 		x^ += text_width(label) + 43
 	}
 	// Shows or hides a curve by a click on its label, which is drawn afterwards.
-	toggled :: proc(kind: Curve_Kind, r: rl.Rectangle) {
-		if highlight({"legend", int(kind)}, r) { tooltip("Hide" if shown(kind) else "Show") }
+	toggled :: proc(kind: Curve_Kind, r: rl.Rectangle, name: string) {
+		if highlight({"legend", int(kind)}, r) { tooltip(fmt.tprintf("%s %s", "Hide" if shown(kind) else "Show", name)) }
 		if clicked({"legend", int(kind)}, r) { app.hidden ~= {kind} }
 	}
 	if app.measurement != nil {
 		visible := shown(.Measurement)
 		name := filepath.stem(app.measurement_path)
 		w := min(text_width(name), 176)
-		toggled(.Measurement, {x - 4, r.y, w + 35, r.height})
+		toggled(.Measurement, {x - 4, r.y, w + 35, r.height}, name)
 		icon({x + 10, mid}, .Eye if visible else .Eye_Off, theme.accent if visible else theme.faint)
 		text_fitted({x + 25, r.y, w + 1, r.height}, name, theme.accent if visible else theme.faint)
 		x += w + 32
@@ -292,11 +292,11 @@ legend :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 		rule(x, r.y, r.y + r.height)
 		x += 16
 		original := "Original L, R" if app.right != nil else "Original"
-		if entry_fits(x, readout_left - 16, original) { toggled(.Original, {x - 6, r.y, text_width(original) + 37, r.height}) }
+		if entry_fits(x, readout_left - 16, original) { toggled(.Original, {x - 6, r.y, text_width(original) + 37, r.height}, "the original curve") }
 		entry(&x, r, readout_left - 16, original, theme.original if visible && shown(.Original) else theme.faint)
 	}
 	if app.bounds[0] != nil {
-		toggled(.Bounds, {x - 6, r.y, text_width("Bounds") + 37, r.height})
+		toggled(.Bounds, {x - 6, r.y, text_width("Bounds") + 37, r.height}, "the preference bounds")
 		swatch := rl.Rectangle{x, mid - 5, 18, 10}
 		rounded(swatch, fade(theme.muted, 0.3 if shown(.Bounds) else 0.1), 2)
 		outline(swatch, fade(theme.muted, 0.7 if shown(.Bounds) else 0.3), 2)

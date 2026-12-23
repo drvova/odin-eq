@@ -246,7 +246,7 @@ text_fitted :: proc(r: rl.Rectangle, s: string, color := rl.Color{}, size := Fon
 	for end > 0 {
 		end -= 1
 		for end > 0 && s[end] & 0xC0 == 0x80 { end -= 1 } // stay on a UTF-8 boundary
-		short := fmt.tprintf("%s…", s[:end])
+		short := fmt.tprintf("%s…", strings.trim_right_space(s[:end]))
 		if text_width(short, size) <= r.width { text(r, short, color, size, align); return }
 	}
 }
@@ -373,13 +373,13 @@ draw_tooltip :: proc() {
 	ui.tip_seen = now
 	if rl.IsMouseButtonDown(.LEFT) { ui.tip_since = now + 1 } // out of the way of a click or drag
 	if now - ui.tip_since < DELAY { return }
-	w := text_width(ui.tip, .Small) + 16
+	w := min(text_width(ui.tip, .Small) + 16, ui.width - 8)
 	r := rl.Rectangle{ui.tip_at.x + 14, ui.tip_at.y + 18, w, 26}
 	r.x = min(r.x, ui.width - 4 - r.width)
 	if r.y + r.height > ui.height { r.y = ui.tip_at.y - 32 }
 	rounded(r, theme.card)
 	outline(r, theme.border)
-	text(inset(r, 8, 0), ui.tip, theme.text, .Small)
+	text_fitted(inset(r, 8, 0), ui.tip, theme.text, .Small)
 }
 
 // A bordered push button; `on` lights it in `tint`.
@@ -782,7 +782,9 @@ dropdown :: proc(id: Id, r: rl.Rectangle, current: string, items: []string, boxe
 	} else if hot {
 		rounded(r, fade(theme.muted, 0.12))
 	}
-	text_fitted({r.x + lead, r.y, r.width - lead - 24, r.height}, current, color)
+	area := rl.Rectangle{r.x + lead, r.y, r.width - lead - 24, r.height}
+	text_fitted(area, current, color)
+	if hot && !ui.menu_open && text_width(current) > area.width { tooltip(current) }
 	icon({r.x + r.width - 13, r.y + r.height / 2}, .Chevron_Down, theme.muted, 14)
 	return
 }
