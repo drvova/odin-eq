@@ -1,5 +1,6 @@
 package audio
 
+import "core:fmt"
 import "core:math"
 import "core:sync"
 import "core:thread"
@@ -35,6 +36,18 @@ supports_exclusive :: proc(c: ^Capabilities, rate: int) -> bool {
 		if r == rate { return c.exclusive[i] != .None }
 	}
 	return false
+}
+
+// What to do when the output cannot play the source's rate, or "" when it can. The result
+// lives in the temporary allocator.
+@(private)
+rate_error :: proc(c: ^Capabilities, source_rate, factor: int) -> string {
+	if supports_exclusive(c, source_rate * factor) { return "" }
+	for rate in ([]int{48_000, 44_100, 96_000, 88_200, 192_000, 176_400}) {
+		if !supports_exclusive(c, rate * factor) { continue }
+		return fmt.tprintf("This output has no exclusive %v kHz mode. Set the captured device to %v kHz in Windows.", f64(source_rate * factor) / 1000, f64(rate) / 1000)
+	}
+	return "This output has no suitable exclusive mode. Turn exclusive mode or upsampling off."
 }
 
 @(private)

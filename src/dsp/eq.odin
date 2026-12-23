@@ -164,7 +164,7 @@ affects :: proc(channel: Channel, side: int) -> bool {
 	unreachable()
 }
 
-@(private) STAGE_COUNT :: MAX_BANDS + 12
+STAGE_COUNT :: MAX_BANDS + 12
 
 // Everything the audio thread needs, precomputed for one sample rate.
 Program :: struct {

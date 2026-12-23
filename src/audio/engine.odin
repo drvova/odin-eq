@@ -178,6 +178,7 @@ engine_start :: proc(e: ^Engine, source_name, output_name: string, config: Outpu
 	e.renderer = thread.create_and_start_with_data(e, render_thread)
 	if e.renderer == nil { error = "The processing thread could not be started." }
 
+	if error == "" && config.exclusive { error = rate_error(&output_caps, int(e.source_rate), config.factor) }
 	if error == "" && config.exclusive {
 		error = exclusive_start(&e.exclusive, output, &output_caps, int(e.sample_rate), &e.out)
 	} else if error == "" {

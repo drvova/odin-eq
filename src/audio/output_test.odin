@@ -79,6 +79,16 @@ output_ring_counts_dropouts :: proc(t: ^testing.T) {
 }
 
 @(test)
+unsupported_rates_name_an_alternative :: proc(t: ^testing.T) {
+	c: Capabilities // a DAC without the 44.1 kHz family
+	for rate, i in RATES { if rate % 48_000 == 0 && rate <= 384_000 { c.exclusive[i] = .Int32 } }
+	testing.expect_value(t, rate_error(&c, 48_000, 8), "")
+	testing.expect_value(t, rate_error(&c, 44_100, 2), "This output has no exclusive 88.2 kHz mode. Set the captured device to 48 kHz in Windows.")
+	none: Capabilities
+	testing.expect(t, rate_error(&none, 48_000, 1) != "")
+}
+
+@(test)
 invalid_samples_become_silence :: proc(t: ^testing.T) {
 	block := [3]dsp.Frame{{0.5, math.nan_f64()}, {math.inf_f64(1), -0.25}, {1, math.inf_f64(-1)}}
 	discard_invalid(block[:])

@@ -136,7 +136,6 @@ main :: proc() {
 	defer rl.CloseWindow()
 	window_init_frame()
 	rl.SetExitKey(.KEY_NULL)
-	rl.SetTargetFPS(60)
 
 	app.selected = -1
 	app.graph.range_db = 20
@@ -161,9 +160,16 @@ main :: proc() {
 	defer tray_destroy()
 
 	was_focused := true
+	frame_rate: i32
 	for !rl.WindowShouldClose() {
 		if tray_update() { break }
 		focused := rl.IsWindowFocused()
+		// Half the rate is plenty for the meters while the user works elsewhere.
+		rate: i32 = 60 if focused || rl.IsCursorOnScreen() else 30
+		if rate != frame_rate {
+			frame_rate = rate
+			rl.SetTargetFPS(rate)
+		}
 		if app.refresh_devices || (focused && !was_focused) {
 			// The Windows default output may have changed while the user was away.
 			refresh_devices()

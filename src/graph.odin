@@ -3,6 +3,7 @@ package main
 import "core:fmt"
 import "core:math"
 import rl "vendor:raylib"
+import "vendor:raylib/rlgl"
 
 import "dsp"
 
@@ -53,13 +54,64 @@ result_channel :: proc() -> dsp.Channel {
 
 // What a program does to such sound on the left (0) or right (1). With different filters
 // on left and right, some mid turns into side and back, which this leaves out.
-result_db :: proc(p: ^dsp.Program, side: int, freq, sample_rate: f64) -> f64 {
-	db := dsp.program_response_db(p, side, freq, sample_rate)
+result_db :: proc(p: ^dsp.Program, side: int, freq, sample_rate: f64) -> (db: f64) {
+	lanes := result_lanes(side)
+	for lane in lanes[:1 if lanes[1] == 0 else 2] { db += dsp.program_response_db(p, lane, freq, sample_rate) }
+	return
+}
+
+// The program lanes that add up to the result; the second is 0 when there is only one.
+@(private="file")
+result_lanes :: proc(side: int) -> [2]int {
 	#partial switch result_channel() {
-	case .Mid:  db += dsp.program_response_db(p, 2, freq, sample_rate)
-	case .Side: db += dsp.program_response_db(p, 3, freq, sample_rate)
+	case .Mid:  return {side, 2}
+	case .Side: return {side, 3}
 	}
-	return db
+	return {side, 0}
+}
+
+@(private="file") MAX_POINTS :: 1024 // of a curve on the graph
+
+// Levels of each filter along the graph. Computing them takes most of the time of a
+// frame, so they are kept until the filter itself changes.
+@(private="file")
+Filter_Curves :: struct {
+	count:       int, // points in use
+	sample_rate: f64,
+	coeffs:      [dsp.STAGE_COUNT]dsp.Coeffs, // what `db` was computed for, by slot
+	db:          [dsp.STAGE_COUNT][MAX_POINTS]f32,
+}
+
+@(private="file") current_curves, reference_curves: Filter_Curves
+
+@(private="file")
+filter_curve :: proc(cache: ^Filter_Curves, slot: int, c: dsp.Coeffs, count: int, sample_rate: f64) -> []f32 {
+	if cache.count != count || cache.sample_rate != sample_rate {
+		cache.count, cache.sample_rate = count, sample_rate
+		cache.coeffs = {}
+	}
+	curve := cache.db[slot][:count]
+	if cache.coeffs[slot] != c {
+		cache.coeffs[slot] = c
+		for &db, i in curve {
+			freq := dsp.FREQ_MIN * math.pow(f64(dsp.FREQ_MAX) / dsp.FREQ_MIN, f64(i) / f64(count - 1))
+			db = f32(dsp.coeffs_response_db(c, freq, sample_rate))
+		}
+	}
+	return curve
+}
+
+// result_db at every point of the graph.
+@(private="file")
+result_curve :: proc(cache: ^Filter_Curves, p: ^dsp.Program, side: int, sample_rate: f64, out: []f64) {
+	for &v in out { v = 0 }
+	lanes := result_lanes(side)
+	for lane in lanes[:1 if lanes[1] == 0 else 2] {
+		for c, slot in p.stages[lane][:p.slots] {
+			if c.g == 0 { continue }
+			for db, i in filter_curve(cache, slot, c, len(out), sample_rate) { out[i] += f64(db) }
+		}
+	}
 }
 
 graph :: proc(plot: rl.Rectangle) {
@@ -210,9 +262,57 @@ fill_between :: proc(a, b: rl.Vector2, base: f32, color: rl.Color, near, far: f3
 	}
 }
 
+// Drops points of a curve that a straight line passes within a fraction of a pixel, in
+// place. Drawing hundreds of tiny segments per band would dominate the time of a frame.
+@(private="file")
+merge_straight :: proc(points: []rl.Vector2) -> []rl.Vector2 {
+	TOLERANCE :: 0.25 // pixels
+	LONGEST   :: 12 // points per segment; the shading follows the curve only at its ends
+	kept, start := 1, 0
+	origin := points[0]
+	slope := (points[1].y - origin.y) / (points[1].x - origin.x)
+	for i in 1 ..< len(points) {
+		last := i == len(points) - 1
+		if !last {
+			next := points[i + 1]
+			expected := origin.y + slope * (next.x - origin.x)
+			if abs(next.y - expected) < TOLERANCE && i + 1 - start <= LONGEST { continue }
+			slope = (next.y - points[i].y) / (next.x - points[i].x)
+		}
+		start, origin = i, points[i]
+		points[kept] = origin
+		kept += 1
+	}
+	return points[:kept]
+}
+
+// Fills a whole curve like fill_between, but with sloped pieces between its points.
+@(private="file")
+fill_curve :: proc(points: []rl.Vector2, base: f32, color: rl.Color, near, far: f32) {
+	FLAT :: 0.5 // pixels; anything lower cannot be seen
+	curve, zero := fade(color, near), fade(color, far)
+	vertex :: proc(x, y: f32, c: rl.Color) {
+		rlgl.Color4ub(c.r, c.g, c.b, c.a)
+		rlgl.Vertex2f(x, y)
+	}
+	rlgl.SetTexture(rlgl.GetTextureIdDefault())
+	rlgl.Begin(rlgl.QUADS)
+	for b, i in points[1:] {
+		a := points[i]
+		if abs(a.y - base) < FLAT && abs(b.y - base) < FLAT { continue }
+		// Counter-clockwise, or the piece would be culled.
+		if a.y + b.y < 2 * base {
+			vertex(a.x, a.y, curve); vertex(a.x, base, zero); vertex(b.x, base, zero); vertex(b.x, b.y, curve)
+		} else {
+			vertex(a.x, base, zero); vertex(a.x, a.y, curve); vertex(b.x, b.y, curve); vertex(b.x, base, zero)
+		}
+	}
+	rlgl.End()
+	rlgl.SetTexture(0)
+}
+
 @(private="file")
 draw_curves :: proc(plot: rl.Rectangle) {
-	MAX_POINTS :: 1024
 	count := clamp(int(plot.width / 2), 2, MAX_POINTS)
 	fs := display_rate()
 
@@ -228,14 +328,14 @@ draw_curves :: proc(plot: rl.Rectangle) {
 	for b, bi in app.eq.bands[:app.eq.count] {
 		selected := bi == app.selected
 		if !selected && (!app.graph.all_curves || !b.enabled) { continue }
-		c := dsp.coeffs_make(b, fs)
 		color := band_color(b) if b.enabled else theme.faint
-		for i in 0 ..< count {
-			x, f := at(plot, i, count)
-			points[i] = {x, graph_y(plot, dsp.coeffs_response_db(c, f, fs))}
-			if i > 0 { fill_between(points[i - 1], points[i], zero, color, 0.26 if selected else 0.2, 0.04) }
+		for db, i in filter_curve(&current_curves, b.slot, dsp.coeffs_make(b, fs), count, fs) {
+			x, _ := at(plot, i, count)
+			points[i] = {x, graph_y(plot, f64(db))}
 		}
-		rl.DrawSplineLinear(raw_data(points[:]), i32(count), 1.3, fade(color, 0.75 if selected else 0.45))
+		outline := merge_straight(points[:count])
+		fill_curve(outline, zero, color, 0.26 if selected else 0.2, 0.04)
+		rl.DrawSplineLinear(raw_data(outline), i32(len(outline)), 1.3, fade(color, 0.75 if selected else 0.45))
 	}
 
 	rl.DrawRectangleRec({plot.x, zero, plot.width, 1.5}, theme.zero)
@@ -281,10 +381,11 @@ draw_curves :: proc(plot: rl.Rectangle) {
 	if c.enabled {
 		// Reference (B) shown as dashed when adjusting match offset, solid otherwise
 		dashed := ui.active == Id{"offset", 0}
-		for i in 0 ..< count {
-			x, f := at(plot, i, count)
-			db := result_db(&c.program, 0, f, fs) + (c.offset if c.match else 0)
-			points[i] = {x, graph_y(plot, db)}
+		levels: [MAX_POINTS]f64
+		result_curve(&reference_curves, &c.program, 0, fs, levels[:count])
+		for db, i in levels[:count] {
+			x, _ := at(plot, i, count)
+			points[i] = {x, graph_y(plot, db + (c.offset if c.match else 0))}
 		}
 		color := fade(theme.muted, 0.9)
 		if dashed {
@@ -299,10 +400,11 @@ draw_curves :: proc(plot: rl.Rectangle) {
 	// What EQ and convolution do, shared by every headphone on the graph.
 	effect: [2][MAX_POINTS]f64
 	for side in 0 ..< (2 if stereo else 1) {
+		result_curve(&current_curves, &app.program, side, fs, effect[side][:count])
+		if !convolving { continue }
 		for i in 0 ..< count {
 			_, f := at(plot, i, count)
-			effect[side][i] = result_db(&app.program, side, f, fs)
-			if convolving { effect[side][i] += dsp.curve_at(app.impulse.curves[side], f) }
+			effect[side][i] += dsp.curve_at(app.impulse.curves[side], f)
 		}
 	}
 	shown := 1 if stereo && app.channel == .Right else 0
