@@ -185,16 +185,21 @@ graph_header :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 	}
 	x := r.x + 21
 	channel_group({x, y, 130, h}, 0, {.Left, .Both, .Right}, {"L", "Linked", "R"})
-	rl.DrawRectangleRec({x + 133, mid, 9, 1}, theme.border)
-	channel_group({x + 145, y, 102, h}, 1, {.Mid, .Side}, {"Mid", "Side"})
-	x += 262
+	rl.DrawRectangleRec({x + 132, mid, 5, 1}, theme.border)
+	one_side := app.channel == .Left || app.channel == .Right
+	both := shown(.Other_Channel)
+	tip := "Hide the other channel's curves" if both else "Show the other channel's curves too"
+	if icon_button({"other-channel", 0}, {x + 138, mid - 12, 24, 24}, .Eye if both else .Eye_Off, tip, enabled = one_side, size = 15) { app.hidden ~= {.Other_Channel} }
+	rl.DrawRectangleRec({x + 163, mid, 5, 1}, theme.border)
+	channel_group({x + 170, y, 102, h}, 1, {.Mid, .Side}, {"Mid", "Side"})
+	x += 285
 	if icon_button({"undo", 0}, {x, mid - 14, 28, 28}, .Undo, "Undo (Ctrl+Z)", enabled = app.cursor > 0) { undo() }
 	x += 35
 	if icon_button({"redo", 0}, {x, mid - 14, 28, 28}, .Redo, "Redo (Ctrl+Y)", enabled = app.cursor + 1 < len(app.history)) { redo() }
 	x += 35
 	marked := 0
 	for i in 0 ..< app.eq.count { if app.multi[i] { marked += 1 } }
-	tip := fmt.tprintf("Delete %d selected (Del)", marked) if marked > 1 else "Delete band (Del)"
+	tip = fmt.tprintf("Delete %d selected (Del)", marked) if marked > 1 else "Delete band (Del)"
 	if icon_button({"group-delete", 0}, {x, mid - 14, 28, 28}, .Trash, tip, enabled = marked > 0) { delete_selection() }
 	x += 40
 
@@ -231,14 +236,16 @@ graph_header :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 	t := rl.Rectangle{(x + right - w) / 2, y, w, h}
 	hot := hovered(t)
 	if hot { rounded(t, fade(theme.muted, 0.1)) }
-	icon({t.x + 14, mid}, .Eye if loaded else .Eye_Off, theme.muted)
-	text_fitted({t.x + 30, y, w - 54, h}, label, theme.text if loaded || hot else theme.muted)
+	visible := loaded && shown(.Target)
+	icon({t.x + 14, mid}, .Eye if visible else .Eye_Off, theme.muted)
+	text_fitted({t.x + 30, y, w - 54, h}, label, theme.text if visible || hot else theme.muted)
 	if loaded {
 		if icon_button({"target-clear", 0}, {t.x + w - 24, mid - 11, 22, 22}, .Close, "Remove target", size = 14) { unload_target() }
 	} else {
 		icon({t.x + w - 13, mid}, .Chevron_Down, theme.muted, 14)
 	}
-	if clicked({"target", 0}, t) && app.target == nil && !loaded { open_target() }
+	if loaded && hovered(t) { tooltip("Hide the target" if visible else "Show the target") }
+	if clicked({"target", 0}, t) { if loaded { app.hidden ~= {.Target} } else { open_target() } }
 
 	legend({r.x + 21, r.y + 51, r.width, 26}, plot)
 }
@@ -256,20 +263,30 @@ legend :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 		text({x^ + 25, r.y, 120, r.height}, label, color)
 		x^ += text_width(label) + 43
 	}
+	// Shows or hides a curve by a click on its label.
+	toggled :: proc(kind: Curve_Kind, r: rl.Rectangle) {
+		if hovered(r) { tooltip("Hide" if shown(kind) else "Show") }
+		if clicked({"legend", int(kind)}, r) { app.hidden ~= {kind} }
+	}
 	if app.measurement != nil {
-		icon({x + 10, mid}, .Eye, theme.accent)
+		visible := shown(.Measurement)
+		icon({x + 10, mid}, .Eye if visible else .Eye_Off, theme.accent if visible else theme.faint)
 		name := filepath.stem(app.measurement_path)
 		w := min(text_width(name), 176)
-		text_fitted({x + 25, r.y, w + 1, r.height}, name, theme.accent)
+		text_fitted({x + 25, r.y, w + 1, r.height}, name, theme.accent if visible else theme.faint)
+		toggled(.Measurement, {x, r.y, w + 28, r.height})
 		x += w + 32
 		if icon_button({"measurement-clear", 0}, {x, mid - 11, 22, 22}, .Close, "Remove measurement", size = 14) { unload_measurement() }
 		x += 31
 		rule(x, r.y, r.y + r.height)
 		x += 16
-		entry(&x, r, readout_left - 16, "Original L, R" if app.right != nil else "Original", theme.original)
+		start := x
+		entry(&x, r, readout_left - 16, "Original L, R" if app.right != nil else "Original", theme.original if visible && shown(.Original) else theme.faint)
+		if x > start { toggled(.Original, {start, r.y, x - start - 12, r.height}) }
 	}
 	if app.bounds[0] != nil {
-		text({x, r.y, 60, r.height}, "Bounds")
+		text({x, r.y, 60, r.height}, "Bounds", theme.text if shown(.Bounds) else theme.faint)
+		toggled(.Bounds, {x, r.y, text_width("Bounds"), r.height})
 		x += text_width("Bounds") + 8
 		number_field({"bounds-offset", 0}, {x, r.y, 66, r.height}, &app.bounds_offset, -dsp.GAIN_MAX, dsp.GAIN_MAX, .Decibels)
 		x += 70
@@ -279,13 +296,15 @@ legend :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 	if len(app.overlays) > 0 {
 		label := fmt.tprintf("Compared: %d", len(app.overlays))
 		items := make([dynamic]string, context.temp_allocator)
-		append(&items, "Add a headphone…")
+		append(&items, "Add a headphone…", "Hide all" if shown(.Compared) else "Show all")
 		for o in app.overlays { append(&items, fmt.tprintf("Remove %s", filepath.stem(o.path))) }
 		w := text_width(label) + 36
 		if choice, _ := dropdown({"overlays", 0}, {x - 8, r.y, w, r.height}, label, items[:]); choice == 0 {
 			open_overlay()
-		} else if choice > 0 && choice <= len(app.overlays) {
-			remove_overlay(choice - 1)
+		} else if choice == 1 {
+			app.hidden ~= {.Compared}
+		} else if choice > 1 && choice - 2 < len(app.overlays) {
+			remove_overlay(choice - 2)
 		}
 		x += w + 8
 	}
@@ -317,13 +336,14 @@ draw_readout :: proc(r: rl.Rectangle, plot: rl.Rectangle) -> (left: f32) {
 	}
 	side := 1 if app.channel == .Right else 0
 	curve := app.right if side == 1 && app.right != nil else app.measurement
+	if !shown(.Measurement) { curve = nil }
 	before := dsp.curve_at(curve, freq) if curve != nil else 0
 	after := before + result_db(&app.program, side, freq, display_rate())
 	if dsp.impulse_loaded(&app.impulse) { after += dsp.curve_at(app.impulse.curves[side], freq) }
 	x := right - 62
 	text({x, r.y, 62, r.height}, format_number(after, .Decibels), theme.accent, .Body, .Right)
 	x -= 18
-	if app.measurement != nil {
+	if curve != nil {
 		icon({x + 6, r.y + r.height / 2}, .Arrow_Right, theme.muted, 14)
 		x -= 44
 		shown := format_number(before, .Decibels)
@@ -902,7 +922,7 @@ status_bar :: proc(r: rl.Rectangle) {
 		}
 		x := r.x + r.width * 0.3
 		field(&x, r, "IN", fmt.tprintf("%v kHz%s", e.source_rate / 1000, " clock-synced" if audio.engine_clock_synced(e) else ""), theme.muted)
-		field(&x, r, "OUT", fmt.tprintf("%v kHz %s", e.sample_rate / 1000, "exclusive" if e.config.exclusive else "shared"), theme.muted)
+		field(&x, r, "OUT", fmt.tprintf("%v kHz %s", e.sample_rate / 1000, fmt.tprintf("%d-bit exclusive", audio.encoding_bits(e.exclusive.encoding)) if e.config.exclusive else "shared"), theme.muted)
 		field(&x, r, "DELAY", fmt.tprintf("%.0f ms", e.latency * 1000), theme.muted)
 		if dropouts := audio.engine_dropouts(e); dropouts > 0 { field(&x, r, "DROPOUTS", fmt.tprint(dropouts), theme.warn) }
 	}

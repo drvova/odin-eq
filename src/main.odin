@@ -29,6 +29,9 @@ Edit :: struct {
 Overlay :: struct { path: string, curve: dsp.Curve } // both owned
 MAX_OVERLAYS :: 6
 
+// What the graph can hide. Hiding changes neither the sound nor what Auto-EQ works with.
+Curve_Kind :: enum { Measurement, Original, Bounds, Target, Compared, Other_Channel }
+
 Comparison :: struct {
 	enabled:     bool, // show the Compare row
 	reference:   dsp.State,
@@ -81,6 +84,7 @@ App :: struct {
 	measurement:     dsp.Curve, // left channel only while `right` is set
 	right:           dsp.Curve, // nil unless the channels were measured separately
 	overlays:        [dynamic]Overlay,
+	hidden:          bit_set[Curve_Kind; u32],
 	import_paths:    [2]string, // owned; files chosen in the left/right import dialog
 	target:          dsp.Curve,
 	bounds:          [2]dsp.Curve, // lower and upper edge of a preferred range, or nil

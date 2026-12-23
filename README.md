@@ -36,6 +36,9 @@ meanwhile, EQ leaves it alone until you turn EQ off and on again.
 | Edit a number | Click and type (`1.2k` works), or drag up and down; Shift is finer |
 | Change several bands | Select them, then drag one, or scale all gains with **Strength** |
 | Protect bands from the mouse | The lock above the list |
+| Show or hide a curve | Click its name above the graph |
+| Show or hide the other channel | The eye beside L and R, while editing one of them |
+| Move the band card | Drag an empty part of it; the round arrow puts it back |
 | Bypass | Space |
 | Compare with a reference | **A/B**; choose the reference beside it |
 | Set a knob or slider | Drag; Shift is finer |

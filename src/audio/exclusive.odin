@@ -25,6 +25,16 @@ RATES := [?]int{44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800, 384_0
 @(private)
 Encoding :: enum { None, Int32, Int24_In_32, Int24, Int16 }
 
+encoding_bits :: proc(encoding: Encoding) -> uint {
+	switch encoding {
+	case .None:
+	case .Int32:               return 32
+	case .Int24_In_32, .Int24: return 24
+	case .Int16:               return 16
+	}
+	return 0
+}
+
 // What a device supports, queried without opening it.
 Capabilities :: struct {
 	mix_rate:  int, // the rate Windows mixes at; 0 when the query failed
@@ -282,13 +292,8 @@ dither_next :: proc(d: ^Dither) -> f64 {
 
 @(private)
 encode :: proc(block: []dsp.Frame, data: [^]byte, encoding: Encoding, dither: ^Dither) {
-	bits: uint
-	switch encoding {
-	case .None:                return
-	case .Int32:               bits = 32
-	case .Int24_In_32, .Int24: bits = 24
-	case .Int16:               bits = 16
-	}
+	bits := encoding_bits(encoding)
+	if bits == 0 { return }
 	scale := f64(int(1) << (bits - 1))
 	for frame, i in block {
 		for sample, side in frame {

@@ -24,6 +24,9 @@ Graph :: struct {
 	all_curves:   bool,
 	strength:     f64, // percent, while the gain of a group is being scaled
 	base_gains:   [dsp.MAX_BANDS]f64, // at 100 %
+	card_moved:   bool, // the user put the band card somewhere else
+	card_at:      rl.Vector2, // then its place, 0 to 1 across the free space
+	card_grab:    rl.Vector2, // while dragging, the pointer within the card
 	// Drag-select
 	selecting:    bool,
 	sel_start:    rl.Vector2,
@@ -130,7 +133,48 @@ graph :: proc(plot: rl.Rectangle) {
 	draw_crosshair(plot)
 	draw_nodes(plot)
 	draw_q_arrows(plot)
-	if group_size() > 1 { group_card(card_area(plot)) } else if app.selected >= 0 { band_card(card_area(plot), app.selected) }
+	if card = card_area(plot); card != {} {
+		if group_size() > 1 { group_card(card) } else { band_card(card, app.selected) }
+		move_card(plot, card)
+	}
+}
+
+// Moves the card by any part of it that is not a control. Runs after the controls, which
+// claim the press first.
+@(private="file")
+move_card :: proc(plot, r: rl.Rectangle) {
+	MOVE :: Id{"card-move", 0}
+	g := &app.graph
+	mouse := rl.GetMousePosition()
+	if g.card_moved && app.selected >= 0 && icon_button({"card-home", 0}, {r.x + r.width - 30, r.y + 32, 24, 24}, .Reset, "Put back in the middle", size = 14) {
+		g.card_moved = false
+	}
+	if hovered(r) && ui.cursor == .DEFAULT && ui.edit == {} {
+		ui.cursor = .RESIZE_ALL
+		if rl.IsMouseButtonPressed(.LEFT) {
+			ui.active = MOVE
+			g.card_grab = mouse - {r.x, r.y}
+		}
+	}
+	if ui.active != MOVE { return }
+	ui.cursor = .RESIZE_ALL
+	corner := mouse - g.card_grab
+	if !g.card_moved && rl.Vector2Distance(corner, {r.x, r.y}) < 4 { return } // only a click
+	g.card_moved = true
+	free := rl.Vector2{plot.width - r.width, plot.height - r.height}
+	g.card_at = rl.Vector2Clamp((corner - {plot.x, plot.y}) / free, {0, 0}, {1, 1})
+}
+
+shown :: proc(kind: Curve_Kind) -> bool { return kind not_in app.hidden }
+
+// Whether the graph shows a side. The other one can be hidden while editing left or right.
+@(private="file")
+side_shown :: proc(side: int) -> bool {
+	#partial switch app.channel {
+	case .Left:  return side == 0 || shown(.Other_Channel)
+	case .Right: return side == 1 || shown(.Other_Channel)
+	}
+	return true
 }
 
 group_size :: proc() -> (count: int) {
@@ -145,6 +189,11 @@ card_area :: proc(plot: rl.Rectangle) -> rl.Rectangle {
 	H, MARGIN :: 121, 13
 	w: f32 = 268 if group_size() > 1 else 453
 	r := rl.Rectangle{plot.x + (plot.width - w) / 2, plot.y + plot.height - H - MARGIN, w, H}
+	if app.graph.card_moved {
+		r.x = plot.x + app.graph.card_at.x * (plot.width - w)
+		r.y = plot.y + app.graph.card_at.y * (plot.height - H)
+		return r
+	}
 	node := node_pos(plot, app.eq.bands[app.selected])
 	if rl.CheckCollisionPointRec(node, inset(r, -Q_ARROW_OFFSET - 10, -24)) { r.y = plot.y + MARGIN }
 	return r
@@ -289,6 +338,14 @@ draw_crosshair :: proc(plot: rl.Rectangle) {
 	color := band_color(b)
 	bottom := plot.y + plot.height
 	dotted({p.x, plot.y}, {p.x, bottom}, fade(color, 0.7))
+	// How far the band moves the measurement away from where it was.
+	measured := app.right if app.channel == .Right && app.right != nil else app.measurement
+	if measured != nil && shown(.Measurement) && shown(.Original) {
+		from := rl.Vector2{p.x, clamp(graph_y(plot, dsp.curve_at(measured, b.freq)), plot.y, bottom)}
+		rl.DrawLineEx(from, p, 1.8, color)
+		rl.DrawCircleV(from, 4.5, theme.bg)
+		rl.DrawCircleV(from, 3, theme.original)
+	}
 	dotted({plot.x, p.y}, {p.x, p.y}, fade(color, 0.7))
 	rl.DrawTriangle({p.x, bottom}, {p.x - 3.5, bottom + 5}, {p.x + 3.5, bottom + 5}, color)
 	rl.DrawTriangle({plot.x, p.y}, {plot.x - 5, p.y - 3.5}, {plot.x - 5, p.y + 3.5}, color)
@@ -376,7 +433,7 @@ draw_curves :: proc(plot: rl.Rectangle) {
 	points: [MAX_POINTS]rl.Vector2
 
 	// Preference bounds, behind everything else
-	if app.bounds[0] != nil {
+	if app.bounds[0] != nil && shown(.Bounds) {
 		edges: [2][MAX_POINTS]rl.Vector2
 		for curve, edge in app.bounds {
 			for i in 0 ..< count {
@@ -391,13 +448,17 @@ draw_curves :: proc(plot: rl.Rectangle) {
 		for &edge in edges { rl.DrawSplineLinear(raw_data(edge[:]), i32(count), 1.2, fade(theme.muted, 0.6)) }
 	}
 
-	measured := [2]dsp.Curve{app.measurement, app.right if app.right != nil else app.measurement}
+	measured: [2]dsp.Curve
+	if shown(.Measurement) { measured = {app.measurement, app.right if app.right != nil else app.measurement} }
+	front := 1 if app.channel == .Right else 0
+	sides := [2]int{1 - front, front} // the one being edited is drawn last and strongest
 
 	// Each band's own effect; the selected one is always shown.
 	zero := graph_y(plot, 0)
 	for b, bi in app.eq.bands[:app.eq.count] {
 		selected := bi == app.selected
 		if !selected && (!app.graph.all_curves || !b.enabled) { continue }
+		if (b.channel == .Left && !side_shown(0)) || (b.channel == .Right && !side_shown(1)) { continue }
 		color := band_color(b) if b.enabled else theme.faint
 		for db, i in filter_curve(&current_curves, b.slot, band_coeffs(b, fs), count, fs) {
 			x, _ := at(plot, i, count)
@@ -411,7 +472,7 @@ draw_curves :: proc(plot: rl.Rectangle) {
 	rl.DrawRectangleRec({plot.x, zero, plot.width, 1.5}, theme.zero)
 
 	// Target: dashed line
-	if app.target != nil {
+	if app.target != nil && shown(.Target) {
 		previous: rl.Vector2
 		for i in 0 ..< count {
 			x, f := at(plot, i, count)
@@ -422,13 +483,14 @@ draw_curves :: proc(plot: rl.Rectangle) {
 	}
 
 	// Measurement curve
-	for curve, side in measured {
-		if curve == nil || (side == 1 && app.right == nil) { continue }
+	for side in sides {
+		curve := measured[side]
+		if curve == nil || !shown(.Original) || !side_shown(side) || (side != front && app.right == nil) { continue }
 		for i in 0 ..< count {
 			x, f := at(plot, i, count)
 			points[i] = {x, graph_y(plot, dsp.curve_at(curve, f))}
 		}
-		rl.DrawSplineLinear(raw_data(points[:]), i32(count), 1.4, fade(theme.original, 1 if side == 0 else 0.5))
+		rl.DrawSplineLinear(raw_data(points[:]), i32(count), 1.4, fade(theme.original, 1 if side == front else 0.5))
 	}
 
 	// Convolution and impulse peaks
@@ -438,6 +500,7 @@ draw_curves :: proc(plot: rl.Rectangle) {
 		mono := raw_data(app.impulse.samples[0]) == raw_data(app.impulse.samples[1])
 		stereo ||= !mono
 		for side := 0 if mono else 1; side >= 0; side -= 1 {
+			if !mono && !side_shown(side) { continue }
 			for i in 0 ..< count {
 				x, f := at(plot, i, count)
 				points[i] = {x, graph_y(plot, dsp.curve_at(app.impulse.curves[side], f))}
@@ -477,22 +540,23 @@ draw_curves :: proc(plot: rl.Rectangle) {
 			effect[side][i] += dsp.curve_at(app.impulse.curves[side], f)
 		}
 	}
-	shown := 1 if stereo && app.channel == .Right else 0
 	for o, n in app.overlays {
+		if !shown(.Compared) { break }
 		for i in 0 ..< count {
 			x, f := at(plot, i, count)
-			points[i] = {x, graph_y(plot, dsp.curve_at(o.curve, f) + effect[shown][i])}
+			points[i] = {x, graph_y(plot, dsp.curve_at(o.curve, f) + effect[front if stereo else 0][i])}
 		}
 		rl.DrawSplineLinear(raw_data(points[:]), i32(count), 1.8, overlay_color(n))
 	}
-	for side := 1 if stereo else 0; side >= 0; side -= 1 {
+	for side in sides {
+		if !side_shown(side) || (side != front && !stereo) { continue }
 		for i in 0 ..< count {
 			x, f := at(plot, i, count)
-			db := effect[side][i]
+			db := effect[side if stereo else 0][i]
 			if measured[side] != nil { db += dsp.curve_at(measured[side], f) }
 			points[i] = {x, graph_y(plot, db)}
 		}
-		color := theme.result if side == 0 else fade(theme.result, 0.5)
+		color := theme.result if side == front else fade(theme.result, 0.5)
 		if app.bypass { color = theme.faint }
 		rl.DrawSplineLinear(raw_data(points[:]), i32(count), 2.4, color)
 	}
@@ -533,7 +597,7 @@ overlay_color :: proc(index: int) -> rl.Color {
 // Names the headphones once there is more than one to tell apart.
 @(private="file")
 draw_legend :: proc(plot: rl.Rectangle) {
-	if len(app.overlays) == 0 { return }
+	if len(app.overlays) == 0 || !shown(.Compared) { return }
 	WIDTH :: 220
 	r := rl.Rectangle{plot.x + plot.width - WIDTH - 10, plot.y + 8, WIDTH, 18}
 	entry :: proc(r: ^rl.Rectangle, name: string, color: rl.Color) {
@@ -541,7 +605,7 @@ draw_legend :: proc(plot: rl.Rectangle) {
 		text_fitted({r.x + 24, r.y, r.width - 24, r.height}, name, theme.text, .Small)
 		r.y += 20
 	}
-	if app.measurement != nil { entry(&r, filepath.stem(app.measurement_path), theme.result) }
+	if app.measurement != nil && shown(.Measurement) { entry(&r, filepath.stem(app.measurement_path), theme.result) }
 	for o, i in app.overlays { entry(&r, filepath.stem(o.path), overlay_color(i)) }
 }
 

@@ -105,6 +105,7 @@ open_measurement :: proc() {
 open_target :: proc() {
 	if path := file_dialog(false, "Open target", CURVE_FILTER); path != "" && load_curve(&app.target, path) {
 		set_string(&app.target_path, path)
+		app.hidden -= {.Target}
 	}
 }
 
@@ -119,6 +120,7 @@ load_bounds :: proc(path: string) -> bool {
 	if !ok { warn("%s needs three columns: frequency, lower level and upper level.", filepath.base(path)); return false }
 	unload_bounds()
 	app.bounds = bounds
+	app.hidden -= {.Bounds}
 	set_string(&app.bounds_path, path)
 	note("Loaded %s", filepath.base(path))
 	return true
@@ -140,6 +142,7 @@ load_overlay :: proc(path: string) -> bool {
 	if !load_curve(&overlay.curve, path) { return false }
 	set_string(&overlay.path, path)
 	append(&app.overlays, overlay)
+	app.hidden -= {.Compared}
 	return true
 }
 
@@ -154,6 +157,7 @@ load_measurement :: proc(path: string) -> bool {
 	delete(app.right)
 	app.right = nil
 	set_string(&app.measurement_path, path)
+	app.hidden -= {.Measurement}
 	set_string(&app.right_path, "")
 	return true
 }
@@ -183,6 +187,7 @@ load_stereo_measurement :: proc(left, right: string) -> bool {
 	unload_measurement()
 	app.measurement, app.right = pair[0], pair[1]
 	set_string(&app.measurement_path, left)
+	app.hidden -= {.Measurement}
 	set_string(&app.right_path, right)
 	note("Loaded separate left and right measurements.")
 	return true
@@ -332,6 +337,9 @@ Session :: struct {
 	bounds:         string,
 	bounds_offset:  f64,
 	overlays:       []string,
+	hidden:         bit_set[Curve_Kind; u32],
+	card_moved:     bool,
+	card_at:        [2]f32,
 }
 
 session_path :: proc(name: string) -> (path: string, ok: bool) {
@@ -412,6 +420,9 @@ session_save :: proc(only_changes := false) {
 		bounds      = app.bounds_path,
 		bounds_offset = app.bounds_offset,
 		overlays    = overlays,
+		hidden      = app.hidden,
+		card_moved  = app.graph.card_moved,
+		card_at     = app.graph.card_at,
 	}
 	data, err := json.marshal(session, {pretty = true}, context.temp_allocator)
 	eq := dsp.preset_format(&app.eq, app.eq.preamp, context.temp_allocator)
@@ -483,5 +494,7 @@ session_load :: proc() -> (resume: bool) {
 		set_string(&app.message, "")
 	}
 	set_string(&app.preset_name, session.preset_name)
+	app.hidden = session.hidden // loading a curve shows it
+	app.graph.card_moved, app.graph.card_at = session.card_moved, session.card_at
 	return session.running
 }
