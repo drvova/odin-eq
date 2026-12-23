@@ -10,8 +10,9 @@ import rl "vendor:raylib"
 
 import "audio"
 import "dsp"
+import "remote"
 
-Dialog :: enum { None, Auto_EQ, Crossfeed, Engine, Settings, Stereo_Import, Setup, Shortcuts, Replace_WAV, Mixer }
+Dialog :: enum { None, Auto_EQ, Crossfeed, Engine, Settings, Stereo_Import, Setup, Shortcuts, Replace_WAV, Mixer, Hot_Keys }
 
 // A convolution filter, loaded from a file or made by Auto-EQ.
 Filter :: struct {
@@ -75,6 +76,9 @@ App :: struct {
 	volume_db:       f64,
 	volume_keys:     [3]f64, // levels that a key brings back
 	monitor:         audio.Monitor,
+	hot_keys:        [Action]Hot_Key,
+	midi:            [Action]remote.Midi_Control,
+	osc:             Osc_Config,
 	mixer:           audio.Mixer, // filled only while its dialog shows
 	mixer_scroll:    f32,
 	compare:         Comparison,
@@ -184,6 +188,7 @@ run_app :: proc(minimized: bool) {
 	app.fit_limit, app.fit_bands = 6, 8
 	app.monitor.cutoff_hz, app.monitor.feed_db, app.monitor.dim_db = 650, -9.5, DIM_DB
 	app.volume_keys = {-18, -12, -6}
+	app.osc.port = OSC_PORT
 	app.compare.reference.auto_preamp = true
 	app.tone = {freq = 1000, level_db = -30}
 	app.output_config.factor = 1
@@ -207,12 +212,18 @@ run_app :: proc(minimized: bool) {
 	defer route_restore()
 	tray_init()
 	defer tray_destroy()
+	hot_keys_init()
+	defer hot_keys_destroy()
+	remote_init()
+	defer remote_destroy()
 	if minimized { win.ShowWindow(win.HWND(rl.GetWindowHandle()), win.SW_SHOWMINNOACTIVE) }
 
 	was_focused := true
 	frame_rate: i32
 	for !rl.WindowShouldClose() {
 		if tray_update() { break }
+		hot_keys_update()
+		remote_update()
 		focused := rl.IsWindowFocused()
 		// Half the rate is plenty for the meters while the user works elsewhere.
 		rate: i32 = 60 if focused || rl.IsCursorOnScreen() else 30
@@ -308,9 +319,13 @@ draw :: proc() {
 }
 
 shortcuts :: proc() {
-	if ui_typing() || ui.menu_open { return }
+	if ui_typing() || ui.menu_open || hot_keys_busy() { return }
 	if rl.IsKeyPressed(.ESCAPE) {
-		if app.dialog != .None { app.dialog = .None } else { select_band(-1) }
+		switch {
+		case midi_learn_cancel():
+		case app.dialog != .None: app.dialog = .None
+		case:                     select_band(-1)
+		}
 		return
 	}
 	if app.dialog != .None { return }

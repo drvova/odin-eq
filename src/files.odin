@@ -4,12 +4,14 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:os"
 import "core:path/filepath"
+import "core:reflect"
 import "core:strings"
 import win "core:sys/windows"
 import rl "vendor:raylib"
 
 import "audio"
 import "dsp"
+import "remote"
 
 @(private="file") PRESET_FILTER :: "Parametric EQ (*.txt, *.pdf)\x00*.txt;*.pdf\x00All files\x00*.*\x00\x00"
 @(private="file") SAVE_FILTER :: "Parametric EQ (*.txt)\x00*.txt\x00\x00"
@@ -423,6 +425,13 @@ Output_Session :: struct {
 	preset_changed: bool,
 }
 
+// By name, so that files stay valid when actions are added.
+@(private="file")
+Saved_Hot_Key :: struct { action: string, key, modifiers: u32 }
+
+@(private="file")
+Saved_Midi :: struct { action: string, using _: remote.Midi_Control }
+
 @(private="file")
 Session :: struct {
 	using _:        Output_Session, // the one in use, also in files from before there were several
@@ -431,6 +440,9 @@ Session :: struct {
 	source:         string,
 	running:        bool,
 	volume_keys:    [3]f64,
+	hot_keys:       []Saved_Hot_Key,
+	midi:           []Saved_Midi,
+	osc:            Osc_Config,
 	light:          bool,
 	channel:        int,
 	export_without_headroom: bool,
@@ -539,6 +551,8 @@ restore_output :: proc(session: ^Output_Session, index: int) -> (ok: bool) {
 	if app.monitor.dim_db == 0 { app.monitor.dim_db = DIM_DB }
 	if app.monitor.listen < min(audio.Listen) || app.monitor.listen > max(audio.Listen) { app.monitor.listen = .Stereo }
 
+	for &ms in app.monitor.delay_ms { ms = clamp(ms, 0, audio.MAX_DELAY_MS) }
+
 	select_filter(0)
 	if session.impulse != "" {
 		// Outputs with the same file share it, and then switch without a pause.
@@ -599,6 +613,16 @@ session_save :: proc(only_changes := false) {
 	}
 	(^Output_Session)(&session)^ = output_session(app.slot) // its first member, which has no name so that JSON does not nest it
 	for &other, i in session.outputs { if i != app.slot { other = output_session(i) } }
+	hot_keys := make([dynamic]Saved_Hot_Key, context.temp_allocator)
+	for hot_key, action in app.hot_keys {
+		if hot_key.key != 0 { append(&hot_keys, Saved_Hot_Key{fmt.tprint(action), hot_key.key, hot_key.modifiers}) }
+	}
+	session.hot_keys = hot_keys[:]
+	midi := make([dynamic]Saved_Midi, context.temp_allocator)
+	for control, action in app.midi {
+		if control.kind != .None { append(&midi, Saved_Midi{action = fmt.tprint(action), kind = control.kind, channel = control.channel, number = control.number}) }
+	}
+	session.midi, session.osc = midi[:], app.osc
 	data, err := json.marshal(session, {pretty = true}, context.temp_allocator)
 	eq := dsp.preset_format(&app.eq, app.eq.preamp, context.temp_allocator)
 	if only_changes && string(data) == saved.settings && eq == saved.eq { return }
@@ -646,6 +670,13 @@ session_load :: proc() -> (resume: bool) {
 	app.eq = current
 	loaded &= restore_output(&session, app.slot)
 	if session.volume_keys != 0 { for db, i in session.volume_keys { app.volume_keys[i] = clamp(db, -80, 0) } } // files from before have none
+	for s in session.hot_keys {
+		if action, known := reflect.enum_from_name(Action, s.action); known && usable({s.key, s.modifiers}) { app.hot_keys[action] = {s.key, s.modifiers} }
+	}
+	for s in session.midi {
+		if action, known := reflect.enum_from_name(Action, s.action); known && (s.kind == .Note || s.kind == .Controller) { app.midi[action] = {s.kind, s.channel, s.number} }
+	}
+	if session.osc.port >= 1024 && session.osc.port <= 65535 && session.osc.access >= .Off && session.osc.access <= .Network { app.osc = session.osc }
 	app.light = session.light
 	if session.channel >= 0 && session.channel < len(dsp.Channel) { app.channel = dsp.Channel(session.channel) }
 	app.export_without_headroom = session.export_without_headroom

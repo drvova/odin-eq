@@ -352,6 +352,8 @@ draw_shortcuts_dialog :: proc(w, h: f32) {
 			y += ROW
 		}
 	}
+	if button({"shortcuts-hot-keys", 0}, {r.x + 20, r.y + r.height - 52, 120, 36}, "Hot keys…") { app.dialog = .Hot_Keys }
+	text({r.x + 152, r.y + r.height - 52, 330, 36}, "for use while another app is in front, also MIDI and OSC", theme.muted, .Small)
 	if primary_button({"shortcuts-close", 0}, {r.x + r.width - 140, r.y + r.height - 52, 120, 36}, "Close") { app.dialog = .None }
 }
 

@@ -92,6 +92,7 @@ Engine :: struct {
 	generator:       Generator,
 	processor:       dsp.Processor,
 	monitor:         Monitor_State,
+	delay:           Delay,
 	headroom:        Headroom,
 	headroom_gain:   u32, // atomic f32 bits, what `headroom` applies now
 
@@ -318,6 +319,8 @@ prepare :: proc(e: ^Engine, impulse: ^dsp.Impulse) {
 	e.settings = {}
 	e.back, e.front, e.shared = 0, 1, 2
 	e.monitor = {}
+	e.delay = {}
+	e.delay.fade = 1
 	headroom_init(&e.headroom, e.source_rate, e.config.factor)
 	e.headroom_gain = transmute(u32)f32(1)
 	e.input_peak, e.output_peak, e.clipped = 0, 0, 0
@@ -401,6 +404,7 @@ render_block :: proc(e: ^Engine) {
 	loudness_run(&e.loudness, music[:])
 	sync.atomic_store(&e.tap_pos, e.tap_pos + BLOCK)
 	monitor_run(&e.monitor, settings.monitor, e.generator.alpha, block)
+	delay_run(&e.delay, settings.monitor.delay, e.sample_rate, block)
 	headroom_run(&e.headroom, settings.monitor.headroom, adjusted, block)
 	sync.atomic_store(&e.headroom_gain, transmute(u32)f32(e.headroom.gain))
 

@@ -30,5 +30,6 @@ exit /b 0
 
 :test
 "%ODIN%" test src\dsp -out:build\dsp-test.exe -vet -strict-style || exit /b 1
+"%ODIN%" test src\remote -out:build\remote-test.exe -vet -strict-style || exit /b 1
 "%ODIN%" test src\audio -out:build\audio-test.exe -vet -strict-style || exit /b 1
 exit /b 0

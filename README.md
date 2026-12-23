@@ -58,6 +58,7 @@ The setup is not signed, so Windows may warn about an unknown publisher.
 | Mute, dim | M, D |
 | Output A, B or C | F2, F3, F4 |
 | Volume mixer | V |
+| The same while another app is in front | Settings > Shortcuts > Hot keys |
 | Set the volume to a stored level | 1, 2, 3, or the keys above the volume; right-click one to store the present volume |
 | Compare with a reference | **A/B**; choose the reference beside it |
 | Set a knob or slider | Drag; Shift is finer |
@@ -91,7 +92,7 @@ games and calls.
 or 64-bit float), converts them to the source rate and shows their response.
 
 **Outputs A, B and C** switch between, say, headphones, a second pair and speakers. Each remembers
-its device, exclusive mode and upsampling, volume, balance, crossfeed, EQ, convolution and undo
+its device, exclusive mode and upsampling, volume, balance, delay, crossfeed, EQ, convolution and undo
 steps. An unused one starts as a copy of the present one. If two share a device and a filter,
 switching has no pause, which also makes them two complete setups for the same headphones.
 
@@ -101,6 +102,21 @@ or one channel alone. It stays on until you change it, and lights up as a remind
 **Volume mixer** (V) sets and mutes each app that plays into EQ, above a fader for everything.
 These are the volumes of the Windows mixer, so Windows keeps them when EQ is closed. An app in
 exclusive mode ignores them.
+
+**Hot keys** work while another app is in front. None are set at first, because Windows takes a hot
+key away from all other apps: choose them under Settings > Shortcuts > Hot keys. They need Ctrl, Alt
+or the Windows key, except F13 to F24 and media keys. A Stream Deck can press them with its Hotkey action.
+
+**MIDI** buttons, knobs and faders are set in the same place: click the field, then move the control.
+A volume knob takes over once it reaches the present volume, so nothing jumps. Set buttons to send
+one value when pressed and 0 when released.
+
+**OSC** is off until you turn it on, for this PC only or for your network; there it has no password.
+Send `/eq/volume` with a level in dB, or the name of an action: `/eq/mute`, `/eq/dim`, `/eq/mono`,
+`/eq/bypass`, `/eq/compare` and `/eq/power` with 1 or 0, or without a value to change over;
+`/eq/volume_up`, `/eq/volume_down`, `/eq/volume_1` to `_3`, `/eq/output_a` to `_c` and `/eq/show`.
+
+**Delay** in the settings holds the left or right speaker back when one stands closer.
 
 **Dim** turns the volume down for a moment, by 20 dB unless you change that in the settings.
 
@@ -183,6 +199,7 @@ The version number is in `src/eq.rc`.
 ## Layout
 
 - `src/dsp`: filters, FFT convolution, upsampling, presets, curves. No device or UI code.
+- `src/remote`: reads MIDI and OSC messages.
 - `src/audio`: capture, clock correction, shared and exclusive output, tone generator.
 - `driver`: the optional virtual output device (C++, Windows Driver Kit).
 - `src`: application state and interface (raylib). `install.odin` and `wizard.odin` are the

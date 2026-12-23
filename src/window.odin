@@ -136,6 +136,11 @@ window_toggle_maximized :: proc() {
 
 window_minimize :: proc() { win.ShowWindow(handle(), win.SW_MINIMIZE) }
 
+window_show :: proc(window: win.HWND) {
+	if win.IsIconic(window) { win.ShowWindow(window, win.SW_RESTORE) }
+	win.SetForegroundWindow(window)
+}
+
 // Goes through the system, so that anything listening for a close still sees it.
 window_close :: proc() { win.PostMessageW(handle(), win.WM_CLOSE, 0, 0) }
 
@@ -144,10 +149,7 @@ window_close :: proc() { win.PostMessageW(handle(), win.WM_CLOSE, 0, 0) }
 show_running_instance :: proc() -> bool {
 	marker := win.CreateEventW(nil, true, false, RUNNING_MARKER)
 	if marker == nil || win.GetLastError() != win.ERROR_ALREADY_EXISTS { return false }
-	if window := running_window(); window != nil {
-		if win.IsIconic(window) { win.ShowWindow(window, win.SW_RESTORE) }
-		win.SetForegroundWindow(window)
-	}
+	if window := running_window(); window != nil { window_show(window) }
 	return true
 }
 

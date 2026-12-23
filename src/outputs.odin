@@ -70,7 +70,7 @@ switch_output :: proc(index: int) {
 	if restart { start_audio() }
 }
 
-// Balance, crossfeed and polarity belong to an output. The rest is about how the user listens
+// Balance, delay, crossfeed and polarity belong to an output. The rest is about how the user listens
 // now: switching must not end a mute.
 @(private="file")
 keep_shared :: proc(monitor: audio.Monitor) -> audio.Monitor {

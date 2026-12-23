@@ -1098,7 +1098,7 @@ ruler :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, tint: rl.Color,
 
 // ---- Number field: drag to adjust, click to type ----
 
-Number_Format :: enum { Hertz, Decibels, Plain, Percent, Count, Signed_DB, Octave_Slope, Limit_DB }
+Number_Format :: enum { Hertz, Decibels, Plain, Percent, Count, Signed_DB, Octave_Slope, Limit_DB, Milliseconds }
 
 format_number :: proc(v: f64, format: Number_Format) -> string {
 	switch format {
@@ -1118,6 +1118,8 @@ format_number :: proc(v: f64, format: Number_Format) -> string {
 		return fmt.tprintf("%.0f", v)
 	case .Percent:
 		return fmt.tprintf("%.0f %%", v)
+	case .Milliseconds:
+		return fmt.tprintf("%.2f ms", v)
 	case .Limit_DB: // both ways
 		return fmt.tprintf("±%.1f dB", v)
 	case .Octave_Slope:
@@ -1402,6 +1404,7 @@ draw_dialog :: proc(w, h: f32) {
 	case .Shortcuts:      draw_shortcuts_dialog(w, h)
 	case .Replace_WAV:    draw_replace_wav_dialog(w, h)
 	case .Mixer:          draw_mixer_dialog(w, h)
+	case .Hot_Keys:       draw_hot_keys_dialog(w, h)
 	}
 }
 
@@ -1454,7 +1457,7 @@ section :: proc(r: rl.Rectangle, title: string) {
 // Everything about playback that is set once and then left alone.
 @(private="file")
 draw_settings_dialog :: proc(w, h: f32) {
-	r := dialog_frame("Settings", w, h, 460, 488)
+	r := dialog_frame("Settings", w, h, 460, 524)
 	x, y, width := r.x + 20, r.y + 48, r.width - 40
 	section({x, y, width, 28}, "Devices")
 	y += 32
@@ -1487,6 +1490,10 @@ draw_settings_dialog :: proc(w, h: f32) {
 	explain({x, y, width, 30}, "How far Dim turns the volume down")
 	text({x, y, 200, 30}, "Dim by")
 	number_field({"dim-level", 0}, {r.x + r.width - 20 - 88, y + 1, 88, 28}, &app.monitor.dim_db, -40, -3, .Decibels)
+	y += 36
+	explain({x, y, width, 30}, "Holds a speaker back that is closer than the other: 1 ms for every 34 cm. Kept for each output")
+	text({x, y, 200, 30}, "Delay, left and right")
+	for &ms, side in app.monitor.delay_ms { number_field({"delay", side}, {x + width - f32(2 - side) * 94 + 6, y + 1, 88, 28}, &ms, 0, audio.MAX_DELAY_MS, .Milliseconds) }
 	y += 36
 	explain({x, y, width, 30}, "Turns the waveform of both channels upside down, at the same level")
 	toggle({"invert", 0}, {x, y, width, 30}, &app.monitor.invert, "Invert polarity")

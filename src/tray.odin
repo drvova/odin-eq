@@ -80,10 +80,7 @@ tray_update :: proc() -> (quit: bool) {
 	}
 	switch Tray_Command(command) {
 	case .None:
-	case .Show:
-		window := win.HWND(rl.GetWindowHandle())
-		if win.IsIconic(window) { win.ShowWindow(window, win.SW_RESTORE) }
-		win.SetForegroundWindow(window)
+	case .Show:   window_show(win.HWND(rl.GetWindowHandle()))
 	case .Power:  toggle_power()
 	case .Bypass: toggle_bypass()
 	case .Quit:   return true

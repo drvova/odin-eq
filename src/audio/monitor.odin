@@ -15,6 +15,7 @@ Monitor :: struct {
 	headroom:                    bool, // turn down automatically before clipping
 	balance_db:                  f64, // positive attenuates left, negative attenuates right
 	cutoff_hz, feed_db:          f64, // low-pass corner and opposite/direct ratio in dB at DC
+	delay_ms:                    [2]f64, // of left and right, up to MAX_DELAY_MS
 	inspect_hz, inspect_q:       f64, // zero Hz releases the audition
 }
 
@@ -22,6 +23,7 @@ Monitor :: struct {
 Monitor_Target :: struct {
 	mix:        [2]dsp.Frame, // how much of left and right each side gets, including master volume
 	headroom:   bool,
+	delay:      [2]int, // frames
 	pole, feed: f64,
 	g, k:       f64, // warped centre and damping of the inspection band
 }
@@ -53,6 +55,7 @@ monitor_target :: proc(m: Monitor, volume_db, rate: f64) -> (target: Monitor_Tar
 		}
 	}
 	target.headroom = m.headroom
+	target.delay = delay_frames(m.delay_ms, rate)
 	warp :: proc(hz, rate: f64) -> f64 {
 		return math.tan(math.PI * clamp(hz, dsp.FREQ_MIN, min(dsp.FREQ_MAX, 0.49 * rate)) / rate)
 	}
