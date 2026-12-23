@@ -2,6 +2,8 @@
 
 A system-wide parametric equalizer for Windows, written in Odin.
 
+<img src="docs/images/window.png" alt="The main window with seven bands" width="900">
+
 ## How it works
 
     apps -> unused output device -> EQ (WASAPI loopback) -> your headphones
@@ -11,7 +13,11 @@ to, such as a monitor's audio output or a virtual cable. The optional driver in
 `driver/` provides its own device for this, clock-synced to your DAC and without
 resampling. It is experimental and has to be signed first; see `driver/README.md`.
 
-On the first launch EQ asks for both devices and does the rest. By hand:
+On the first launch EQ asks for both devices and does the rest.
+
+<img src="docs/images/first-setup.png" alt="The first setup, which asks for both devices" width="480">
+
+By hand:
 
 1. Set **Capture** to the unused device and **Play to** to your headphones.
 2. Press the power button at the top right.
@@ -35,6 +41,49 @@ rights. Run a newer one to update, or the same one to change the folder or short
 settings and presets stay. Remove EQ under *Installed apps* in Windows.
 
 The setup is not signed, so Windows may warn about an unknown publisher.
+
+<img src="docs/images/setup-welcome.png" alt="Setup, the welcome page" width="430">
+<img src="docs/images/setup-location.png" alt="Setup, choosing the folder" width="430">
+<img src="docs/images/setup-options.png" alt="Setup, shortcuts and starting with Windows" width="430">
+<img src="docs/images/setup-install.png" alt="Setup while installing" width="430">
+<img src="docs/images/setup-finish.png" alt="Setup when finished" width="430">
+<img src="docs/images/uninstall.png" alt="Removing Odin EQ" width="430">
+
+## The window
+
+**Top bar**: the device EQ listens to, the one it plays to, the preset, Auto-EQ, measurements, and at the right
+the power button and the settings.
+
+<img src="docs/images/toolbar.png" alt="The top bar" width="900">
+
+**Graph**: the yellow line is the whole EQ, the numbered nodes are its bands.
+
+<img src="docs/images/graph.png" alt="The graph with its nodes" width="700">
+
+**Band list**: every band with its channel, frequency, gain and Q.
+
+<img src="docs/images/band-list.png" alt="The band list" width="330">
+
+**Band card**: appears for the selected band, with its filter type, channel and knobs.
+
+<img src="docs/images/band-card.png" alt="The card of a band" width="620">
+
+**Output, listening and loudness**: which output plays, what you hear of it, how loud it is, and the stored volumes.
+
+<img src="docs/images/output-and-loudness.png" alt="The row with outputs, listening modes, loudness and stored volumes" width="900">
+
+**Lower panels**: plugins, upsampling and convolution, then contrast and tilt, the A/B comparison, levels and balance,
+and the tone generator, crossfeed, Mute and Bypass.
+
+<img src="docs/images/sound-panels.png" alt="The lower panels" width="900">
+
+**Settings** (the gear):
+
+<img src="docs/images/settings.png" alt="The settings" width="480">
+
+**Crossfeed** (Settings > Crossfeed) lets each ear hear a little of the other side, as with speakers.
+
+<img src="docs/images/crossfeed.png" alt="The crossfeed page" width="440">
 
 ## Controls
 
@@ -70,6 +119,10 @@ The setup is not signed, so Windows may warn about an unknown publisher.
 | Undo, redo | Ctrl+Z, Ctrl+Y |
 | Open, save, save as | Ctrl+O, Ctrl+S, Ctrl+Shift+S, or drop a file on the window (.pdf loads an EQ sheet, .wav a convolution) |
 
+**All shortcuts** (F1):
+
+<img src="docs/images/shortcuts.png" alt="The keyboard shortcuts" width="640">
+
 ## Processing
 
     capture -> clock correction -> convolution -> upsampling -> tone -> EQ -> volume -> output
@@ -104,10 +157,14 @@ same person, because everyone measures a little differently.
 Crinacle's measurements are not published there, only the finished EQs. The same model can be listed several times, measured by
 different people. The list and your choice come from GitHub. EQ uses the internet for nothing else.
 
+<img src="docs/images/find-headphones.png" alt="Search results for headphones" width="580">
+
 **Outputs A, B and C** (the *Output* menu above the lower panels) switch between, say, headphones, a second pair and speakers. Each remembers
 its device, exclusive mode and upsampling, volume, balance, delay, crossfeed, EQ, convolution and undo
 steps. An unused one starts as a copy of the present one. If two share a device and a filter,
 switching has no pause, which also makes them two complete setups for the same headphones.
+
+<img src="docs/images/output-menu.png" alt="The output menu with device names" width="400">
 
 **Listen** plays everything, a mono mix, only the sides (what differs between the channels),
 or one channel alone. It stays on until you change it, and lights up as a reminder.
@@ -120,9 +177,13 @@ Bypass, Dim, Night mode or Fuller sound. A device that was set up as output A, B
 These are the volumes of the Windows mixer, so Windows keeps them when EQ is closed. An app in
 exclusive mode ignores them.
 
+<img src="docs/images/volume-mixer.png" alt="The volume mixer in the window" width="540">
+
 **Hot keys** work while another app is in front. None are set at first, because Windows takes a hot
 key away from all other apps: choose them under Settings > Shortcuts > Hot keys. They need Ctrl, Alt
 or the Windows key, except F13 to F24 and media keys. A Stream Deck can press them with its Hotkey action.
+
+<img src="docs/images/hot-keys.png" alt="Hot keys, MIDI and OSC" width="640">
 
 **MIDI** buttons, knobs and faders are set in the same place: click the field, then move the control.
 A volume knob takes over once it reaches the present volume, so nothing jumps. Set buttons to send
@@ -168,12 +229,18 @@ the bands while you move them.
 B at random, both equally loud, and you say which, ten times. Nine right is more than luck: guessing
 gets there in about 1 of 100 tests.
 
+<img src="docs/images/blind-test.png" alt="The blind test" width="450">
+
 **Presets by app** (in the preset menu) opens a preset when an app comes to the front. It stays while you
 look at other windows. When the app closes, your EQ returns, unless you chose another preset or
 output in the meantime.
 
+<img src="docs/images/presets-by-app.png" alt="Presets for two apps" width="520">
+
 **Stereo image and history** (G) shows how wide the music is, whether left and right would cancel
 each other in mono, and the last 20 seconds by pitch.
+
+<img src="docs/images/stereo-and-history.png" alt="Stereo image, correlation and history" width="900">
 
 **Plugins** (P) puts up to eight VST 3 effects before the EQ, for all outputs. EQ finds them in
 `C:\Program Files\Common Files\VST3` and `%LOCALAPPDATA%\Programs\Common\VST3`. They have to be
@@ -181,10 +248,15 @@ each other in mono, and the last 20 seconds by pitch.
 Plugins run inside EQ, so one that crashes closes EQ too. If that happens within ten seconds of
 loading, EQ starts with all plugins off the next time.
 
+<img src="docs/images/plugins.png" alt="Two plugins before the EQ" width="520">
+
 **Phone remote**: turn it on under Settings > Phone, then scan the code with a phone on the same
 network. It shows the volume, outputs, presets, switches, sleep timer and loudness; there is nothing to install. The code
 holds a key, and *New code* shuts out every phone that has the old one. The connection is not
 encrypted, so use it on your own network only.
+
+<img src="docs/images/phone-remote.png" alt="The code for the phone" width="450">
+<img src="docs/images/phone-page.png" alt="The page on the phone" width="200">
 
 **Delay** in the settings holds the left or right speaker back when one stands closer.
 
@@ -198,16 +270,24 @@ the true peak, which also counts peaks between samples. A test tone counts as mu
 press Start, move to the other edge and press End, then press Peak to cut it. For a
 dip, press Dip to fill it.
 
+<img src="docs/images/tone-generator.png" alt="The tone generator" width="900">
+
 **Matching left and right by ear** (*Match L/R* in the tone panel, T): the same noise plays on both sides.
 Move it until it sits in the middle, for each of eight octaves, and EQ adds bands that turn the louder side down.
 Unlike the balance knob, this also corrects a difference that changes with pitch. To find out whether it comes from the headphones
 or from your ears, put them on the wrong way round: if the noise moves to the other side, it is the headphones.
+
+<img src="docs/images/match-left-right.png" alt="Matching both sides at 2 kHz" width="480">
 
 **Auto-EQ** corrects a measurement toward a target. *Bands* adds ordinary filters you
 can edit. *Precise* makes a minimum-phase convolution filter that follows the
 measurement closely. Running it again replaces its own earlier result; your bands are
 either cleared or kept on top as extra tuning, as you choose. Changes you made to
 Auto-EQ's own bands are kept too, as separate bands.
+
+<img src="docs/images/auto-eq.png" alt="The Auto-EQ page" width="420">
+
+<img src="docs/images/measurement.png" alt="A measurement, its target and the result of Auto-EQ" width="900">
 
 **Headroom**: *Auto* works out in advance how far your EQ could boost and lowers the
 trim by that much. *AHR* instead watches the output, turns it down just before it would
@@ -229,9 +309,13 @@ of every change, in `%APPDATA%\OdinEQ`. Curves are read again from their own fil
 of the captured device. The status bar names it when Windows can tell which one it is.
 Click the status for ways to free the device. EQ carries on by itself afterwards.
 
+<img src="docs/images/engine.png" alt="The engine page while another app blocks the input" width="530">
+
 **In the background**: closing the window only hides it, and EQ keeps working. Click its icon beside the clock for the
 volume mixer, and *Open EQ* there for the window, or start EQ once more from the taskbar or Start menu. Right-click the icon to choose the output or a preset, bypass, start, stop
 or quit; Ctrl+Q quits too. With *Start with Windows*, EQ starts hidden. The settings can make the close button quit instead.
+
+<img src="docs/images/mixer-beside-clock.png" alt="The volume mixer beside the clock" width="360">
 
 ## Files
 
@@ -254,12 +338,18 @@ Measurement > Left and right measurements loads the two channels from separate f
 level difference between them. Auto-EQ then corrects each channel on its own. Up to six
 more headphones can be shown with the same EQ applied.
 
+<img src="docs/images/import-left-right.png" alt="Importing left and right measurements" width="450">
+
 Measurement > Preference bounds shades a preferred range. The file has three columns:
 frequency, lower level and upper level.
 
 Save as WAV, in the preset menu, writes the precise filter together with your bands and preamp for
 Roon, HQPlayer and other convolvers: one 32-bit float file per sample rate from 44.1 to
 192 kHz. Mid and side bands don't fit a stereo WAV and are left out.
+
+If such files exist already, EQ asks first:
+
+<img src="docs/images/replace-wav.png" alt="Asking before files are replaced" width="400">
 
 ## Build
 
