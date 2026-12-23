@@ -260,7 +260,7 @@ draw_shortcuts_dialog :: proc(w, h: f32) {
 				y += TITLE
 				continue
 			}
-			draw_keys(x, y + 3, row[0])
+			draw_keys(x, y + (ROW - 20) / 2, row[0])
 			text({x + 158, y, COLUMN - 158, ROW}, row[1], theme.text, .Small)
 			y += ROW
 		}
