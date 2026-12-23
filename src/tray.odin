@@ -70,7 +70,7 @@ tray_update :: proc() -> (quit: bool) {
 	tray.command = 0
 	if command >= PRESET_BASE {
 		index := command - PRESET_BASE
-		if index < len(app.library) { library_load(index) }
+		if index < len(app.library) { library_open(app.library[index]) }
 		return false
 	}
 	if command >= OUTPUT_BASE {
@@ -95,6 +95,8 @@ tray_window_proc :: proc "system" (window: win.HWND, message: win.UINT, w: win.W
 		// Windows is shutting down and ends the process without returning to main.
 		if w != 0 {
 			context = runtime.default_context()
+			finish_recording()
+			follow_end()
 			route_restore()
 			session_save()
 		}

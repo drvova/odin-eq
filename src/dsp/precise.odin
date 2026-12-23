@@ -47,7 +47,7 @@ precise_impulse :: proc(corrections: [2]Curve, sample_rate: f64) -> (m: Impulse)
 
 // The precise filter in `impulse` together with the bands, shaping and preamp of
 // `s`, designed anew for `sample_rate`. Mid and side bands don't fit a two-channel
-// filter and are left out. `gain_db` comes on top of the preamp.
+// filter, nor dynamic bands one that stays the same, so both are left out. `gain_db` comes on top of the preamp.
 precise_render :: proc(s: ^State, impulse: ^Impulse, sample_rate, gain_db: f64) -> (samples: [2][]f64) {
 	program, preamp_db := program_make(s, sample_rate, impulse)
 	for side in 0 ..< 2 { samples[side] = minimum_phase(impulse.curves[side], &program, side, preamp_db + gain_db, sample_rate) }
@@ -70,7 +70,7 @@ minimum_phase :: proc(curve: Curve, program: ^Program, side: int, gain_db, sampl
 		freq := f64(k) * sample_rate / f64(size)
 		db := gain_db
 		if curve != nil { db += curve_at(curve, freq) }
-		if program != nil { db += program_response_db(program, side, freq, sample_rate) }
+		if program != nil { db += program_response_db(program, side, freq, sample_rate, .None) }
 		re[k] = db * math.LN10 / 20
 		if k > 0 { re[size - k] = re[k] }
 	}

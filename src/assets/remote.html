@@ -17,8 +17,9 @@ h1 { font-size:20px; margin:0; }
 section { background:var(--card); border:1px solid var(--edge); border-radius:14px; padding:14px; display:grid; gap:12px; }
 .row { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:8px; }
 button { font:inherit; color:var(--text); min-height:52px; padding:6px 4px; border:1px solid var(--edge); border-radius:10px; background:var(--bg); touch-action:manipulation; }
+select { font:inherit; color:var(--text); width:100%; min-height:52px; padding:6px 12px; border:1px solid var(--edge); border-radius:10px; background:var(--bg); }
 button:active { filter:brightness(1.25); }
-button:focus-visible, #fader:focus-visible { outline:3px solid var(--on); outline-offset:2px; }
+button:focus-visible, #fader:focus-visible, select:focus-visible { outline:3px solid var(--on); outline-offset:2px; }
 button[aria-pressed=true] { color:var(--on); background:var(--on-bg); border-color:var(--on); }
 button.warn[aria-pressed=true] { color:var(--warn); background:var(--warn-bg); border-color:var(--warn); }
 button.bad[aria-pressed=true] { color:var(--bad); background:var(--bad-bg); border-color:var(--bad); }
@@ -43,9 +44,11 @@ dt { color:var(--muted); font-size:12px; } dd { margin:0; font-variant-numeric:t
 <div id="meter"><div id="level"></div></div>
 <div class="row"><button data-do="volume_down" aria-label="1 dB quieter">− 1 dB</button><button data-do="volume_up" aria-label="1 dB louder">+ 1 dB</button></div>
 <div class="row" id="keys"></div>
-<div class="row"><button class="bad" data-switch="mute">Mute</button><button class="warn" data-switch="dim">Dim</button></div>
+<div class="row"><button class="bad" data-switch="mute">Mute</button><button class="warn" data-switch="dim">Dim</button><button data-switch="night">Night</button></div>
 </section>
+<section aria-label="Sleep timer"><div id="sleeping">Sleep timer</div><div class="row" id="sleep"></div></section>
 <section aria-label="Output"><div class="row" id="outputs"></div></section>
+<section aria-label="Preset"><select id="preset" aria-label="Preset"></select></section>
 <section aria-label="Listen"><div class="row" id="listen"></div>
 <div class="row"><button class="warn" data-switch="bypass">Bypass</button><button data-switch="compare">Compare B</button></div></section>
 <section aria-label="Loudness"><dl><div><dt>Short term</dt><dd id="short"></dd></div><div><dt>Integrated</dt><dd id="integrated"></dd></div><div><dt>Range</dt><dd id="range"></dd></div><div><dt>True peak</dt><dd id="peak"></dd></div></dl></section>
@@ -82,6 +85,12 @@ function show(s) {
 	s.keys.forEach((k, i) => press($("keys").children[i], Math.abs(k - s.volume) < 0.05));
 	fill($("outputs"), ["Output A", "Output B", "Output C"], i => "action=output_" + "abc"[i]);
 	fill($("listen"), ["Stereo", "Mono", "Sides", "L", "R"], i => "listen=" + i);
+	fill($("sleep"), ["Off", "15", "30", "60", "90"], i => "sleep=" + [0, 15, 30, 60, 90][i]);
+	press($("sleep").children[0], !s.sleep);
+	$("sleeping").textContent = s.sleep ? "Sleep timer: " + s.sleep + " min left" : "Sleep timer, in minutes";
+	const names = s.presets.includes(s.preset) ? s.presets : [s.preset || "No preset", ...s.presets], list = $("preset");
+	if (names.join("\n") !== list.dataset.names) { list.dataset.names = names.join("\n"); list.replaceChildren(...names.map(n => new Option(n, n))); }
+	if (document.activeElement !== list) list.value = s.preset || "No preset";
 	[...$("outputs").children].forEach((b, i) => press(b, i === s.output));
 	[...$("listen").children].forEach((b, i) => { b.className = i ? "warn" : ""; press(b, i === s.listen); });
 	for (const id of ["short", "integrated", "range", "peak"]) $(id).textContent = number(s[id]);
@@ -101,6 +110,7 @@ fader.onpointerup = fader.onpointercancel = () => { dragging = null; };
 fader.onkeydown = e => { const step = {ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1}[e.key]; if (step && state) { e.preventDefault(); to((wanted ?? state.volume) + step); } };
 document.querySelectorAll("[data-do]").forEach(b => { b.onclick = () => act("action=" + b.dataset.do); });
 document.querySelectorAll("[data-switch]").forEach(b => { b.onclick = () => act("action=" + b.dataset.switch + "&on=" + (state[b.dataset.switch] ? 0 : 1)); });
+$("preset").onchange = e => { const name = e.target.value; e.target.blur(); if (state.presets.includes(name)) act("preset=" + encodeURIComponent(name)); };
 $("power").onclick = () => act("action=power&on=" + (state && state.running ? 0 : 1));
 (async function poll() {
 	if (!document.hidden && !sending) await ask("GET", "/state").then(s => { if (!sending) show(s); }, lost);

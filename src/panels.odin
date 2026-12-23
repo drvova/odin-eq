@@ -60,7 +60,7 @@ top_bar :: proc(r: rl.Rectangle) {
 	x += 12
 	thumbnail := rl.Rectangle{x, mid - 9, 46, 18}
 	x += 50
-	@(static, rodata) preset_actions := []string{"Open preset…", "Save preset", "Save preset as…", "Copy as text", "Paste text", "Save as WAV…", "Start over", "Preset folder…"}
+	@(static, rodata) preset_actions := []string{"Open preset…", "Save preset", "Save preset as…", "Copy as text", "Paste text", "Save as WAV…", "Start over", "Preset folder…", "Presets by app…", "Find headphones…"}
 	preset_items := make([dynamic]string, context.temp_allocator)
 	append(&preset_items, ..preset_actions)
 	append(&preset_items, ..app.library[:])
@@ -80,7 +80,9 @@ top_bar :: proc(r: rl.Rectangle) {
 	case 5: save_precise_wav()
 	case 6: reset_eq()
 	case 7: choose_preset_folder()
-	case:    library_load(choice - len(preset_actions))
+	case 8: open_app_presets()
+	case 9: open_headphones()
+	case:    library_open(app.library[choice - len(preset_actions)])
 	}
 	x += field + 4
 	if icon_button({"save", 0}, {x, mid - 14, 28, 28}, .Save, "Save the changes (Ctrl+S)" if changed && preset.path != "" else "Save preset (Ctrl+S)", theme.accent if changed || preset.name == "" else theme.muted) { save_preset() }
@@ -242,6 +244,23 @@ graph_header :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 		rl.DrawRectangleRec({bars.x + 7 + f32(i) * 4, mid + 7 - height, 2, height}, theme.accent if app.spectrum else theme.muted)
 	}
 
+	right -= 34
+	open := rl.Rectangle{right, mid - 14, 28, 28}
+	lit_key({"meters", 0}, open, app.meters_open)
+	if highlight({"meters", 0}, open) { tooltip("Stereo image and history (G)") }
+	if clicked({"meters", 0}, open) { toggle_meters() }
+	centre, ink := rl.Vector2{right + 14, mid}, theme.accent if app.meters_open else theme.muted
+	rl.DrawPolyLinesEx(centre, 4, 9, 0, 1.5, ink)
+	rl.DrawLineEx(centre - {1.5, 4}, centre + {1.5, 4}, 1.5, ink)
+
+	right -= 34
+	recording := audio.recording(app.engine)
+	key_area := rl.Rectangle{right, mid - 14, 28, 28}
+	if highlight({"record", 0}, key_area) { tooltip(fmt.tprintf("Stop recording (R). %s so far", format_length(audio.recording_seconds(app.engine))) if recording else "Record what plays, after EQ and before the volume (R)") }
+	if clicked({"record", 0}, key_area) { toggle_recording() }
+	rl.DrawCircleV({right + 14, mid}, 5, theme.danger if recording else theme.muted)
+	if recording { rl.DrawRing({right + 14, mid}, 7.5, 9, 0, 360, 32, theme.danger) }
+
 	// Target, centred in the space between.
 	loaded := app.target != nil
 	label := filepath.stem(app.target_path) if loaded else "Choose target"
@@ -328,7 +347,7 @@ legend :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 		x += w + 8
 	}
 	if dsp.impulse_loaded(&app.impulse) { entry(&x, r, readout_left - 16, "Precise filter" if app.precise else "Convolution", theme.tone) }
-	if app.compare.enabled { entry(&x, r, readout_left - 16, "Reference", theme.muted) }
+	if app.compare.enabled && !app.compare.only_change { entry(&x, r, readout_left - 16, "Reference", theme.muted) }
 	if channel := result_channel(); channel != .Both && app.eq.count > 0 {
 		start := x
 		entry(&x, r, readout_left - 16, "Result for Mid" if channel == .Mid else "Result for Side", theme.result)
@@ -355,7 +374,7 @@ draw_readout :: proc(r: rl.Rectangle, plot: rl.Rectangle) -> (left: f32) {
 	}
 	before, after := level_at(1 if app.channel == .Right else 0, freq)
 	x := right - 62
-	text({x, r.y, 62, r.height}, format_number(after, .Decibels), theme.result, .Body, .Right)
+	text({x, r.y, 62, r.height}, format_number(after, .Decibels) if after > -99 else "−∞ dB", theme.result, .Body, .Right)
 	x -= 18
 	if app.measurement != nil && shown(.Measurement) {
 		icon({x + 6, r.y + r.height / 2}, .Arrow_Right, theme.muted, 14)
@@ -487,14 +506,15 @@ band_row :: proc(r: rl.Rectangle, i: int) -> (remove: bool) {
 	}
 
 	type := rl.Rectangle{left + 66, y, 29, h}
-	if highlight({"band-type", i}, type) { tooltip("Filter type") }
-	if clicked({"band-type", i}, type) { b.type = dsp.Filter_Type((int(b.type) + 1) % len(dsp.Filter_Type)) }
+	if highlight({"band-type", i}, type) { tooltip(fmt.tprintf("%s. Click for the next type%s", TYPE_NAMES[b.type], ". The dot marks a dynamic band" if b.is_dynamic else "")) }
+	if clicked({"band-type", i}, type) { band_set_type(b, dsp.Filter_Type((int(b.type) + 1) % len(dsp.Filter_Type))) }
 	rl.DrawRectangleRec({type.x + 2, mid, type.width - 4, 1}, theme.border)
-	draw_filter_shape(inset(type, 2, 0), b.type, 5 if b.gain >= 0 else -5, b.q, color, 1.5)
+	draw_filter_shape(inset(type, 2, 0), b.type, 5 if b.gain >= 0 || !dsp.has_gain(b.type) else -5, b.q, color, 1.5)
+	if b.is_dynamic { rl.DrawCircleV({type.x + type.width - 4, type.y + 7}, 2, color) }
 
 	number := theme.text if b.enabled else theme.faint
 	if number_field({"band-freq", i}, {left + 96, y, 68, h}, &b.freq, dsp.FREQ_MIN, dsp.FREQ_MAX, .Hertz, number, boxed = false) { select_band(i) }
-	if number_field({"band-gain", i}, {left + 165, y, 58, h}, &b.gain, -dsp.GAIN_MAX, dsp.GAIN_MAX, .Decibels, number, boxed = false) { select_band(i) }
+	if !dsp.has_gain(b.type) { text({left + 165, y, 58, h}, fmt.tprintf("%d/oct", (b.steeper + 1) * 12) if dsp.can_steepen(b.type) else "–", theme.muted, .Small, .Center) } else if number_field({"band-gain", i}, {left + 165, y, 58, h}, &b.gain, -dsp.GAIN_MAX, dsp.GAIN_MAX, .Decibels, number, boxed = false) { select_band(i) }
 	if number_field({"band-q", i}, {left + 226, y, 44, h}, &b.q, dsp.Q_MIN, dsp.Q_MAX, .Plain, theme.muted if b.enabled else theme.faint, boxed = false) { select_band(i) }
 
 	if icon_button({"band-on", i}, {left + 270, mid - 11, 20, 22}, .Power, "Turn off" if b.enabled else "Turn on", color if selected else (theme.muted if b.enabled else fade(theme.faint, 0.6)), size = 13) {
@@ -518,6 +538,9 @@ draw_filter_shape :: proc(r: rl.Rectangle, type: dsp.Filter_Type, height: f32, q
 		case .Peak:       level = math.exp(-t * t * width)
 		case .Low_Shelf:  level = -math.tanh(t * 5)
 		case .High_Shelf: level = math.tanh(t * 5)
+		case .High_Pass:  level = 0.8 - 2.6 * math.exp(-(t + 1) * 3)
+		case .Low_Pass:   level = 0.8 - 2.6 * math.exp((t - 1) * 3)
+		case .Notch:      level = 0.8 - 2.6 * math.exp(-t * t * 20)
 		}
 		p = {r.x + r.width * (t + 1) / 2, r.y + r.height / 2 - level * height}
 	}
@@ -717,16 +740,20 @@ compare :: proc(x, y, menu_width: f32) {
 	}
 
 	menu_x := x + 118
-	@(static, rodata) items := []string{"No EQ", "Current settings"}
-	explain({menu_x, y + 45, menu_width + 6, 26}, "What B plays: no EQ, or a copy of your current settings")
-	choice, _ := dropdown({"reference", 0}, {menu_x, y + 45, menu_width + 6, 26}, c.reference_name if c.reference_name != "" else items[0], items)
+	@(static, rodata) items := []string{"No EQ", "Current settings", "Change only", "Blind test…"}
+	explain({menu_x, y + 45, menu_width + 6, 26}, "What B plays: no EQ, a copy of your current settings, or only what your EQ adds and takes away. The blind test shows whether you can tell B from A")
+	choice, _ := dropdown({"reference", 0}, {menu_x, y + 45, menu_width + 6, 26}, c.reference_name if c.reference_name != "" else items[0], items, divider = 3)
 	switch choice {
 	case 0: set_reference({auto_preamp = true}, "")
 	case 1: set_reference(app.eq, "Snapshot")
+	case 2:
+		set_reference({auto_preamp = true}, items[2])
+		c.only_change = true
+	case 3: open_blind()
 	}
 	rl.DrawRectangleRec({menu_x + 6, y + 73, menu_width, 1}, theme.border)
 	match := rl.Rectangle{menu_x + 6, y + 76, 70, 24}
-	small_switch({"match", 0}, match, &c.match, "Match", "Make A and B equally loud, turning both down if one would clip")
+	small_switch({"match", 0}, match, &c.match, "Match", "Make A and B equally loud, turning both down if one would clip. Not used for Change only")
 	if c.match { explain({menu_x + menu_width - 62, y + 76, 68 + NUMBER_PAD, 24}, "Extra level for B, on top of the match") }
 	number_field({"offset", 0}, {menu_x + menu_width - 62, y + 76, 68 + NUMBER_PAD, 24}, &c.offset, -12, 12, .Decibels, enabled = c.match, boxed = false, align = .Right)
 }
@@ -871,9 +898,12 @@ listen_row :: proc(area: rl.Rectangle) {
 	// Loudness, centred in the space between.
 	VALUE, RESET :: 42, 28
 	now := audio.engine_loudness(app.engine)
+	short_tip := "Loudness of the last 3 seconds after EQ, before the volume, in LUFS"
+	turned_down := audio.engine_night_db(app.engine)
+	if turned_down < -0.5 { short_tip = fmt.tprintf("%s. Night mode turns it down by %.0f dB now", short_tip, -turned_down) }
 	Reading :: struct { label, tip: string, value: f64 }
 	readings := [4]Reading{
-		{"SHORT TERM", "Loudness of the last 3 seconds after EQ, before the volume, in LUFS", now.short},
+		{"SHORT TERM", short_tip, now.short},
 		{"INTEGRATED", "Loudness since the reset, without the quiet parts, in LUFS. Compare two EQs by it", now.integrated},
 		{"RANGE", "How far the quiet and the loud parts lie apart since the reset, in LU", now.range},
 		{"TRUE PEAK", "Highest peak since the reset, also between samples, in dBTP. Above 0 it can clip at full volume", now.peak},
@@ -890,6 +920,7 @@ listen_row :: proc(area: rl.Rectangle) {
 		if reading.value > audio.NO_LOUDNESS {
 			value, color = fmt.tprintf("%.1f", abs(reading.value)), theme.result
 			if reading.value <= -0.05 { value = fmt.tprintf("−%s", value) }
+			if reading.label == "SHORT TERM" && turned_down < -0.5 { color = theme.warn }
 			if reading.label == "TRUE PEAK" && reading.value > 0 { color = theme.danger }
 		}
 		text({x + label, y, VALUE, H}, value, color, .Body, .Right) // so that a changing number moves nothing
@@ -969,8 +1000,13 @@ tone_row :: proc(r: rl.Rectangle) {
 	channels := [5]dsp.Channel{.Left, .Both, .Right, .Mid, .Side}
 	channel := 0
 	for c, i in channels { if c == t.channel { channel = i } }
-	explain({x, top, 176, row + H - top}, "Where the tone plays: left, both, right, mid or side")
-	caption(x, top, 176, "CHANNEL")
+	explain({x, row, 176, H}, "Where the tone plays: left, both, right, mid or side")
+	caption(x, top, 80, "CHANNEL", .Left)
+	link := rl.Rectangle{x + 88, top + 2, 88, 20}
+	explain(link, "Find by ear where left and right differ, and correct it")
+	highlight({"balance", 0}, link)
+	text(link, "Match L/R…", theme.muted, .Small, .Center)
+	if clicked({"balance", 0}, link) { open_balance() }
 	if segmented({"tone-channel", 0}, {x, row, 176, H}, &channel, {"L", "Both", "R", "M", "S"}, theme.tone) { t.channel = channels[channel] }
 	next(&x, 176, r)
 
@@ -1093,6 +1129,8 @@ status_bar :: proc(r: rl.Rectangle) {
 		append(&fields, Field{"IN", fmt.tprintf("%v kHz%s", e.source_rate / 1000, " clock-synced" if audio.engine_clock_synced(e) else ""), theme.muted})
 		append(&fields, Field{"OUT", fmt.tprintf("%v kHz %s", e.sample_rate / 1000, output_mode()), theme.muted})
 		append(&fields, Field{"DELAY", fmt.tprintf("%.0f ms", e.latency * 1000), theme.muted})
+		if audio.recording(e) { append(&fields, Field{"REC", format_length(audio.recording_seconds(e)), theme.danger}) }
+		if left := sleep_left(); left != "" { append(&fields, Field{"SLEEP", left, theme.text}) }
 		if app.source_volume < 0.995 { append(&fields, Field{"INPUT VOLUME", fmt.tprintf("%.0f %%", app.source_volume * 100), theme.warn}) }
 		if dropouts := audio.engine_dropouts(e); dropouts > 0 { append(&fields, Field{"DROPOUTS", fmt.tprint(dropouts), theme.warn}) }
 		width: f32

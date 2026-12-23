@@ -6,6 +6,7 @@ import "core:path/filepath"
 import rl "vendor:raylib"
 import "vendor:raylib/rlgl"
 
+import "audio"
 import "dsp"
 
 NODE_RADIUS :: 10
@@ -68,8 +69,26 @@ result_channel :: proc() -> dsp.Channel {
 // on left and right, some mid turns into side and back, which this leaves out.
 result_db :: proc(p: ^dsp.Program, side: int, freq, sample_rate: f64) -> (db: f64) {
 	lanes := result_lanes(side)
-	for lane in lanes[:1 if lanes[1] == 0 else 2] { db += dsp.program_response_db(p, lane, freq, sample_rate) }
+	for lane in lanes[:1 if lanes[1] == 0 else 2] {
+		for c, slot in p.stages[lane][:p.slots] {
+			if c.g == 0 { continue }
+			share := heard_share(p, slot)
+			db += dsp.coeffs_response_db(dsp.coeffs_share(c, share) if share < 1 else c, freq, sample_rate)
+		}
+	}
 	return
+}
+
+// Whether the music is going through the present EQ, so that dynamic bands show what they do now.
+@(private="file")
+hearing :: proc() -> bool { return app.engine.running && !app.bypass && (!reference_heard() || app.compare.only_change) }
+
+// How much of a filter works now: all of it, except for dynamic bands.
+@(private="file")
+heard_share :: proc(p: ^dsp.Program, slot: int) -> f64 {
+	if slot >= dsp.MAX_BANDS || !p.dynamics[slot].on || p != &app.program || !hearing() { return 1 }
+	_, share := audio.engine_dynamic(app.engine, slot)
+	return share
 }
 
 // The program lanes that add up to the result; the second is 0 when there is only one.
@@ -121,6 +140,11 @@ result_curve :: proc(cache: ^Filter_Curves, p: ^dsp.Program, side: int, sample_r
 	for lane in lanes[:1 if lanes[1] == 0 else 2] {
 		for c, slot in p.stages[lane][:p.slots] {
 			if c.g == 0 { continue }
+			if share := heard_share(p, slot); share < 1 {
+				now := dsp.coeffs_share(c, share)
+				for &v, i in out { v += dsp.coeffs_response_db(now, dsp.FREQ_MIN * math.pow(f64(dsp.FREQ_MAX) / dsp.FREQ_MIN, f64(i) / f64(len(out) - 1)), sample_rate) }
+				continue
+			}
 			for db, i in filter_curve(cache, slot, c, len(out), sample_rate) { out[i] += f64(db) }
 		}
 	}
@@ -233,7 +257,7 @@ group_size :: proc() -> (count: int) {
 card_area :: proc(plot: rl.Rectangle) -> rl.Rectangle {
 	if app.selected < 0 { return {} }
 	H, MARGIN :: 121, 13
-	w: f32 = 254 if group_size() > 1 else 453
+	w: f32 = 254 if group_size() > 1 else 609
 	r := rl.Rectangle{width = w, height = H}
 	if app.graph.card_moved {
 		r.x = plot.x + app.graph.card_at.x * (plot.width - w)
@@ -305,25 +329,24 @@ band_card :: proc(r: rl.Rectangle, i: int) {
 		app.inspect = !app.inspect
 	}
 
-	types := rl.Rectangle{r.x + 13, r.y + 45, 123, 32}
-	@(static, rodata) kinds := [3]dsp.Filter_Type{.Low_Shelf, .Peak, .High_Shelf}
+	types := rl.Rectangle{r.x + 13, r.y + 45, 183, 32}
+	@(static, rodata) kinds := [6]dsp.Filter_Type{.High_Pass, .Low_Shelf, .Peak, .Notch, .High_Shelf, .Low_Pass}
 	chosen := 0
 	for type, j in kinds { if b.type == type { chosen = j } }
 	cells := even_cells(types, len(kinds))
 	picked, over := switch_cells({"card-type", 0}, types, cells, chosen, color)
-	if picked >= 0 { b.type = kinds[picked] }
-	@(static, rodata) kind_names := [3]string{"Low shelf", "Peak", "High shelf"}
-	if over >= 0 { tooltip(kind_names[over]) }
+	if picked >= 0 { band_set_type(b, kinds[picked]) }
+	if over >= 0 { tooltip(TYPE_NAMES[kinds[over]]) }
 	for type, j in kinds {
 		cell, on := cells[j], b.type == type
-		shape := inset(cell, 11.5, 8)
+		shape := inset(cell, 7, 8)
 		if type == .Peak { shape.y += 5 }
 		draw_filter_shape(shape, type, 10 if type == .Peak else 5, 1.2, color if on else theme.muted, 1.8)
 	}
 	@(static, rodata) channels := [5]dsp.Channel{.Both, .Left, .Right, .Mid, .Side}
 	@(static, rodata) names := [5]string{"", "L", "R", "M", "S"}
 	for channel, j in channels { if b.channel == channel { chosen = j } }
-	row := rl.Rectangle{r.x + 13, r.y + 84, 123, 25}
+	row := rl.Rectangle{r.x + 13, r.y + 84, 183, 25}
 	cells = even_cells(row, len(channels))
 	pressed, hot := switch_cells({"card-channel", 0}, row, cells, chosen, color)
 	if pressed >= 0 { b.channel = channels[pressed] }
@@ -334,19 +357,21 @@ band_card :: proc(r: rl.Rectangle, i: int) {
 		tint := color if b.channel == channel else rl.ColorLerp(theme.muted, theme.text, warmth(cell_id({"card-channel", 0}, j), hot == j))
 		if channel == .Both { icon({cell.x + cell.width / 2, cell.y + cell.height / 2}, .Link, tint, 14) } else { text(cell, names[j], tint, .Label, .Center) }
 	}
-	rule(r.x + 149, r.y + 12, r.y + 109)
+	rule(r.x + 209, r.y + 12, r.y + 109)
 
 	@(static, rodata) tips := [3]string{"Where the band works", "How much the band boosts or cuts", Q_TIP}
 	for label, j in ([3]string{"FREQ", "GAIN", "Q"}) {
-		box := rl.Rectangle{r.x + 161 + f32(j) * 95.5, r.y + 84, 88, 25}
+		box := rl.Rectangle{r.x + 221 + f32(j) * 95.5, r.y + 84, 88, 25}
 		centre := rl.Vector2{box.x + 44, r.y + 54}
 		explain({box.x, r.y + 8, box.width, 101}, tips[j])
+		if j == 1 && dsp.can_steepen(b.type) { slope_keys({box.x, r.y + 8, box.width, 101}, b, color); continue }
 		text({box.x, r.y + 8, box.width, 20}, label, theme.muted, .Label, .Center)
 		switch j {
 		case 0:
 			knob({"card-knob", j}, centre, 22, &b.freq, dsp.FREQ_MIN, dsp.FREQ_MAX, dsp.FREQ_MIN, .Logarithmic, color)
 			number_field({"card-value", j}, box, &b.freq, dsp.FREQ_MIN, dsp.FREQ_MAX, .Hertz, color)
 		case 1:
+			if !dsp.has_gain(b.type) { text({box.x, r.y + 44, box.width, 20}, "None", theme.faint, .Small, .Center); continue }
 			knob({"card-knob", j}, centre, 22, &b.gain, -dsp.GAIN_MAX, dsp.GAIN_MAX, 0, .Linear, color)
 			number_field({"card-value", j}, box, &b.gain, -dsp.GAIN_MAX, dsp.GAIN_MAX, .Decibels, color)
 		case 2:
@@ -354,8 +379,62 @@ band_card :: proc(r: rl.Rectangle, i: int) {
 			number_field({"card-value", j}, box, &b.q, dsp.Q_MIN, dsp.Q_MAX, .Plain, color)
 		}
 	}
+	dynamic_column({r.x + 221 + 3 * 95.5, r.y + 8, 88, 101}, i)
 	// Last, because it invalidates `b`.
 	if icon_button({"card-delete", i}, {r.x + r.width - 30, r.y + 5, 24, 24}, .Trash, "Delete (Del)", size = 15) { remove_band(i) }
+}
+
+TYPE_NAMES := [dsp.Filter_Type]string{
+	.Peak = "Peak", .Low_Shelf = "Low shelf", .High_Shelf = "High shelf",
+	.High_Pass = "High-pass: removes what is below", .Low_Pass = "Low-pass: removes what is above", .Notch = "Notch: removes one frequency",
+}
+
+// The Q a new kind of filter starts with, unless it stays among those with a gain.
+band_set_type :: proc(b: ^dsp.Band, type: dsp.Filter_Type) {
+	if !dsp.has_gain(type) && type != b.type { b.q = 10 if type == .Notch else 0.71 }
+	if dsp.has_gain(type) && !dsp.has_gain(b.type) { b.q = 1 }
+	b.type = type
+	b^ = dsp.band_clamped(b^) // drops what this kind does not have
+}
+
+// How steeply a high-pass or low-pass cuts, in the place of the gain.
+@(private="file")
+slope_keys :: proc(r: rl.Rectangle, b: ^dsp.Band, color: rl.Color) {
+	text({r.x, r.y, r.width, 20}, "SLOPE", theme.muted, .Label, .Center)
+	for steeper in 0 ..= dsp.MAX_STEEPER {
+		key := rl.Rectangle{r.x + f32(steeper % 2) * 46, r.y + 32 + f32(steeper / 2) * 36, 42, 30}
+		if hovered(key) { tooltip("dB per octave: how steeply it cuts") }
+		if button({"card-slope", steeper}, key, fmt.tprint((steeper + 1) * 12), b.steeper == steeper, color) && !dsp.band_steepen(&app.eq, b, steeper) {
+			note("At most %d bands can cut more than 12 dB per octave.", dsp.MAX_STEEP)
+		}
+	}
+}
+
+// Makes a band work only while the music is loud in its range, and shows how loud that is.
+@(private="file")
+dynamic_column :: proc(r: rl.Rectangle, i: int) {
+	b := &app.eq.bands[i]
+	color := band_color(b^)
+	if !dsp.has_gain(b.type) { return }
+	tip := "Dynamic: works only while the music is loud in the band's own range"
+	if small_switch({"dynamic", i}, {r.x + 4, r.y, 60, 20}, &b.is_dynamic, "Dyn", tip) && b.is_dynamic && b.threshold == 0 { b.threshold = dsp.THRESHOLD_DEFAULT }
+	if !b.is_dynamic {
+		explain({r.x, r.y + 20, r.width, 81}, tip)
+		text({r.x, r.y + 36, r.width, 20}, "Always on", theme.faint, .Small, .Center)
+		return
+	}
+	explain({r.x, r.y + 20, r.width, 81}, "The level from which the band works, by 1 dB for every 2 dB above, up to its gain. The bar shows the music")
+	level := dsp.THRESHOLD_MIN
+	if hearing() && dsp.band_works(b^) { level, _ = audio.engine_dynamic(app.engine, b.slot) }
+	bar := rl.Rectangle{r.x + 6, r.y + 24, 5, 44}
+	at :: proc(bar: rl.Rectangle, db: f64) -> f32 { return bar.y + bar.height * f32(clamp(db / dsp.THRESHOLD_MIN, 0, 1)) }
+	rounded(bar, theme.well, 2.5)
+	y, limit := at(bar, level), at(bar, b.threshold)
+	rl.DrawRectangleRec({bar.x + 1, y, 3, bar.y + bar.height - y}, theme.muted)
+	if y < limit { rl.DrawRectangleRec({bar.x + 1, y, 3, limit - y}, color) }
+	rl.DrawRectangleRec({bar.x - 2, limit - 0.75, bar.width + 4, 1.5}, theme.text)
+	knob({"card-knob", 3}, {r.x + 48, r.y + 46}, 22, &b.threshold, dsp.THRESHOLD_MIN, 0, dsp.THRESHOLD_MIN, .Linear, color)
+	number_field({"card-value", 3}, {r.x, r.y + 76, r.width, 25}, &b.threshold, dsp.THRESHOLD_MIN, 0, .Decibels, color)
 }
 
 // The same for several bands selected together: one strength for all of their gains.
@@ -454,6 +533,7 @@ draw_crosshair :: proc(plot: rl.Rectangle) {
 	rl.DrawTriangle({p.x, bottom}, {p.x - 3.5, bottom + 5}, {p.x + 3.5, bottom + 5}, color)
 	drop: f32 = 8 if p.y > bottom - 14 else 0 // below a band that lies on the scale
 	text({clamp(p.x - 40, 0, plot.x + plot.width - 60), bottom + 11 + drop, 80, 20}, format_number(b.freq, .Hertz), color, .Label, .Center)
+	if !dsp.has_gain(b.type) { return }
 	if p.x < plot.x + 14 { return } // the band covers its gain on the scale; the card shows it too
 	rl.DrawTriangle({plot.x, p.y}, {plot.x - 5, p.y - 3.5}, {plot.x - 5, p.y + 3.5}, color)
 	gain := format_number(b.gain, .Decibels)
@@ -520,6 +600,18 @@ fill_curve :: proc(points: []rl.Vector2, base: f32, color: rl.Color, near, far: 
 	rlgl.SetTexture(0)
 }
 
+// A band's own effect along the graph.
+@(private="file")
+band_curve :: proc(b: dsp.Band, count: int, sample_rate: f64) -> []f32 {
+	if b.steeper == 0 { return filter_curve(&current_curves, b.slot, band_coeffs(b, sample_rate), count, sample_rate) }
+	sum := make([]f32, count, context.temp_allocator)
+	for i in 0 ..= b.steeper {
+		section := dsp.band_section(b, i)
+		for db, j in filter_curve(&current_curves, section.slot, band_coeffs(section, sample_rate), count, sample_rate) { sum[j] += db }
+	}
+	return sum
+}
+
 // The filter in use for a band. Making one can take a while at rates other than 48 kHz.
 @(private="file")
 band_coeffs :: proc(b: dsp.Band, sample_rate: f64) -> dsp.Coeffs {
@@ -568,7 +660,7 @@ draw_curves :: proc(plot: rl.Rectangle) {
 		color := band_color(b)
 		drawn := &drawn_bands[b.slot]
 		if drawn.frame != ui.frame - 1 { drawn^ = {count = count, frame = ui.frame - 1} } // a new one grows from the zero line
-		for db, i in glide_curve(drawn, filter_curve(&current_curves, b.slot, band_coeffs(b, fs), count, fs)) {
+		for db, i in glide_curve(drawn, band_curve(b, count, fs)) {
 			x, _ := at(plot, i, count)
 			points[i] = {x, graph_y(plot, f64(db))}
 		}
@@ -619,7 +711,7 @@ draw_curves :: proc(plot: rl.Rectangle) {
 
 	// Main response, or A/B comparison when enabled
 	c := &app.compare
-	if seen := lit_up({"compare", 0}, c.enabled); seen > 0 {
+	if seen := lit_up({"compare", 0}, c.enabled && !c.only_change); seen > 0 {
 		// Reference (B) shown as dashed when adjusting match offset, solid otherwise
 		dashed := ui.active == Id{"offset", 0}
 		levels: [MAX_POINTS]f64
@@ -747,7 +839,7 @@ draw_selection_overlay :: proc(plot: rl.Rectangle) {
 
 @(private="file")
 node_pos :: proc(plot: rl.Rectangle, b: dsp.Band) -> rl.Vector2 {
-	return {graph_x(plot, b.freq), clamp(graph_y(plot, b.gain), plot.y, plot.y + plot.height)}
+	return {graph_x(plot, b.freq), clamp(graph_y(plot, b.gain if dsp.has_gain(b.type) else 0), plot.y, plot.y + plot.height)}
 }
 
 // Where the dot is drawn: like a Drawn_Curve, on its way to node_pos after a jump.
@@ -793,6 +885,14 @@ draw_nodes :: proc(plot: rl.Rectangle) {
 		b := app.eq.bands[i]
 		p := node_drawn(plot, b)
 		color := band_color(b)
+		if b.is_dynamic && b.enabled && hearing() {
+			// A drop below or above the dot shows how far the band goes now.
+			_, share := audio.engine_dynamic(app.engine, b.slot)
+			gain := 20 * math.log10(1 + (math.pow(10, b.gain / 20) - 1) * share)
+			now := rl.Vector2{p.x, clamp(graph_y(plot, gain), plot.y, plot.y + plot.height)}
+			rl.DrawLineEx(p, now, 1.5, fade(color, 0.6))
+			rl.DrawCircleV(now, 4, color)
+		}
 		if i == app.selected {
 			rl.DrawCircleV(p, SELECTED_RADIUS + 5, fade(color, 0.28))
 			rl.DrawRing(p, SELECTED_RADIUS + 4, SELECTED_RADIUS + 5, 0, 360, 48, fade(color, 0.8))
@@ -819,7 +919,9 @@ draw_tag :: proc(plot: rl.Rectangle) {
 	b := app.eq.bands[band]
 	color := band_color(b)
 	p := node_drawn(plot, b)
-	label := fmt.tprintf("%s   %s", format_number(b.freq, .Hertz), format_number(b.gain, .Decibels))
+	label := format_number(b.freq, .Hertz)
+	if dsp.has_gain(b.type) { label = fmt.tprintf("%s   %s", label, format_number(b.gain, .Decibels)) }
+	if b.is_dynamic { label = fmt.tprintf("%s above %s", label, format_number(b.threshold, .Decibels)) }
 	H, POINT, GAP :: 24, 5, 6
 	CORNER :: 9 // the point keeps this far from the ends
 	reach := f32((SELECTED_RADIUS + 5 if band == app.selected else NODE_RADIUS + 4) + GAP)
@@ -955,14 +1057,14 @@ move_selection :: proc(freq, gain: f64) {
 	for b, i in app.eq.bands[:app.eq.count] {
 		if !app.multi[i] { continue }
 		low, high = min(low, b.freq), max(high, b.freq)
-		bottom, top = min(bottom, b.gain), max(top, b.gain)
+		if dsp.has_gain(b.type) { bottom, top = min(bottom, b.gain), max(top, b.gain) }
 	}
 	ratio := clamp(freq / held.freq, dsp.FREQ_MIN / low, dsp.FREQ_MAX / high)
-	rise := clamp(gain - held.gain, -dsp.GAIN_MAX - bottom, dsp.GAIN_MAX - top)
+	rise := clamp(gain - held.gain, -dsp.GAIN_MAX - bottom, dsp.GAIN_MAX - top) if dsp.has_gain(held.type) else 0
 	for &b, i in app.eq.bands[:app.eq.count] {
 		if !app.multi[i] && i != app.selected { continue }
 		b.freq *= ratio
-		b.gain += rise
+		if dsp.has_gain(b.type) { b.gain += rise }
 		b = dsp.band_clamped(b) // rounding only
 	}
 }

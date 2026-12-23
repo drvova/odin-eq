@@ -95,13 +95,17 @@ Engine :: struct {
 	upsampler:       dsp.Convolver, // block is 0 when unused
 	generator:       Generator,
 	processor:       dsp.Processor,
+	dynamics:        [dsp.MAX_BANDS][2]u32, // atomic f32 bits by slot, see engine_dynamic
+	night:           Night,
+	night_db:        u32, // atomic f32 bits, what `night` applies now
 	monitor:         Monitor_State,
 	delay:           Delay,
 	headroom:        Headroom,
 	headroom_gain:   u32, // atomic f32 bits, what `headroom` applies now
 
-	tap:             [TAP_FRAMES]f32, // the latest music after EQ as mono, a ring; see engine_tap
+	tap:             [TAP_FRAMES]Sample_Pair, // the latest music after EQ, a ring; see engine_tap
 	tap_pos:         u64, // atomic
+	recorder:        Recorder, // of the same music
 	loudness:        Loudness, // of the same music, in stereo
 
 	input_peak:      u32, // atomic f32 bits
@@ -282,9 +286,9 @@ engine_meters :: proc(e: ^Engine) -> Meters {
 // The latest music after EQ and before the volume, oldest first. It is at
 // the source rate: upsampled music holds nothing above that. A block written while this
 // copies can mix in, which a display does not show.
-engine_tap :: proc(e: ^Engine, out: ^[TAP_FRAMES]f64) {
+engine_tap :: proc(e: ^Engine, out: ^[TAP_FRAMES]dsp.Frame) {
 	start := sync.atomic_load(&e.tap_pos)
-	for &v, i in out { v = f64(e.tap[(start + u64(i)) % TAP_FRAMES]) }
+	for &v, i in out { f := e.tap[(start + u64(i)) % TAP_FRAMES]; v = {f64(f[0]), f64(f[1])} }
 }
 
 // How loud the music is after EQ and before the volume, since the engine started or the last reset.
@@ -301,6 +305,14 @@ engine_headroom_db :: proc(e: ^Engine) -> f64 {
 	if !e.running { return 0 }
 	return 20 * math.log10(f64(transmute(f32)sync.atomic_load(&e.headroom_gain)))
 }
+
+// How loud the music is in the range of a dynamic band, in dB, and how much of its filter works, 0 to 1.
+engine_dynamic :: proc(e: ^Engine, slot: int) -> (level_db, share: f64) {
+	return f64(transmute(f32)sync.atomic_load(&e.dynamics[slot][0])), f64(transmute(f32)sync.atomic_load(&e.dynamics[slot][1]))
+}
+
+// What night mode takes away now, in dB: 0 or negative.
+engine_night_db :: proc(e: ^Engine) -> f64 { return f64(transmute(f32)sync.atomic_load(&e.night_db)) if e.running else 0 }
 
 // Times the output or the cable ran dry since the engine started.
 engine_dropouts :: proc(e: ^Engine) -> int {
@@ -325,6 +337,7 @@ prepare :: proc(e: ^Engine, impulse: ^dsp.Impulse) {
 	e.settings = {}
 	e.back, e.front, e.shared = 0, 1, 2
 	e.monitor = {}
+	e.night, e.night_db = {}, 0
 	e.delay = {}
 	e.delay.fade = 1
 	headroom_init(&e.headroom, e.source_rate, e.config.factor)
@@ -408,13 +421,21 @@ render_block :: proc(e: ^Engine) {
 
 	generator_run(&e.generator, settings.tone, block)
 	dsp.processor_run(&e.processor, block)
+	for slot in e.processor.listening[:e.processor.listeners] {
+		level_db, share := dsp.processor_dynamic(&e.processor, slot)
+		sync.atomic_store(&e.dynamics[slot][0], transmute(u32)f32(level_db))
+		sync.atomic_store(&e.dynamics[slot][1], transmute(u32)f32(share))
+	}
 	music: [BLOCK]dsp.Frame
 	for &frame, i in music {
 		frame = block[i * e.config.factor]
-		e.tap[(e.tap_pos + u64(i)) % TAP_FRAMES] = f32((frame[0] + frame[1]) / 2)
+		e.tap[(e.tap_pos + u64(i)) % TAP_FRAMES] = {f32(frame[0]), f32(frame[1])}
 	}
+	recorder_push(&e.recorder, e.source_rate, music[:])
 	loudness_run(&e.loudness, music[:])
 	sync.atomic_store(&e.tap_pos, e.tap_pos + BLOCK)
+	night_run(&e.night, settings.monitor.night, settings.monitor.night_lufs, e.loudness.energy, BLOCK / e.source_rate, block)
+	sync.atomic_store(&e.night_db, transmute(u32)f32(e.night.gain_db))
 	monitor_run(&e.monitor, settings.monitor, e.generator.alpha, block)
 	delay_run(&e.delay, settings.monitor.delay, e.sample_rate, block)
 	headroom_run(&e.headroom, settings.monitor.headroom, adjusted, block)

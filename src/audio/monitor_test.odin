@@ -49,3 +49,25 @@ switching_what_is_heard_does_not_click :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// Low bass at 30 dB below the normal volume, against the same volume without the correction.
+@(test)
+quiet_music_keeps_its_bass_and_never_exceeds_the_normal_level :: proc(t: ^testing.T) {
+	level :: proc(m: Monitor, volume_db: f64) -> (peak: f64) {
+		state: Monitor_State
+		target := monitor_target(m, volume_db, 48_000)
+		block: [BLOCK]dsp.Frame
+		for n in 0 ..< 400 {
+			for &f, i in block { f = math.sin(math.TAU * 50 * f64(n * BLOCK + i) / 48_000) }
+			monitor_run(&state, target, 0.01, block[:])
+			if n >= 200 { for f in block { peak = max(peak, f[0], f[1]) } }
+		}
+		return 20 * math.log10(peak)
+	}
+	m := Monitor{fuller = true, normal_db = -20}
+	testing.expectf(t, abs(level(m, -50) - (-50 + 12.2)) < 1, "%v", level(m, -50))
+	testing.expect(t, abs(level(m, -20) + 20) < 0.001) // nothing at the normal volume
+	testing.expect(t, abs(level(m, -10) + 10) < 0.001) // nor above it
+	m.dim, m.dim_db = true, -30
+	testing.expect(t, abs(level(m, -20) - (-50 + 12.2)) < 1) // dim is quiet too
+}

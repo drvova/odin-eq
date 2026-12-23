@@ -94,3 +94,22 @@ invalid_samples_become_silence :: proc(t: ^testing.T) {
 	discard_invalid(block[:])
 	testing.expect_value(t, block, [3]dsp.Frame{{0.5, 0}, {0, -0.25}, {1, 0}})
 }
+
+@(test)
+tone_reaches_every_channel :: proc(t: ^testing.T) {
+	block := make([]dsp.Frame, 48_000); defer delete(block)
+	g := new(Generator); defer free(g)
+	for want, channel in ([dsp.Channel][2]f64{.Both = {1, 1}, .Left = {1, 0}, .Right = {0, 1}, .Mid = {1, 1}, .Side = {1, -1}}) {
+		generator_init(g, 48_000)
+		for &f in block { f = {0.5, 0.5} }
+		generator_run(g, {on = true, freq = 1000, channel = channel}, block)
+		power, product: f64
+		for f in block[24_000:] { power += f[0] * f[0] + f[1] * f[1]; product += 2 * f[0] * f[1] }
+		testing.expectf(t, abs(power / 24_000 - (abs(want[0]) + abs(want[1])) / 2) < 1e-3, "%v: power %v", channel, power / 24_000)
+		testing.expectf(t, abs(product / 24_000 - want[0] * want[1]) < 1e-3, "%v: phase %v", channel, product / 24_000)
+		generator_run(g, {on = true, freq = 1000, channel = channel, pan_db = 6}, block)
+		testing.expectf(t, abs(abs(g.gains[0]) - abs(want[0]) * 0.5012) < 1e-3 && abs(abs(g.gains[1]) - abs(want[1])) < 1e-3, "%v: moved right %v", channel, g.gains)
+		generator_run(g, {channel = channel, freq = 1000}, block) // off again
+		testing.expectf(t, g.gains == {} || abs(g.gains[0]) + abs(g.gains[1]) < 1e-7, "%v does not stop", channel)
+	}
+}

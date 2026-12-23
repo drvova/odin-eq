@@ -111,14 +111,28 @@ impulse_resampled :: proc(samples: []f64, from, to: f64, allocator := context.al
 
 // Encodes a stereo WAV file, 32-bit float, which every common convolver reads.
 impulse_format :: proc(samples: [2][]f64, sample_rate: int, allocator := context.allocator) -> []byte {
-	HEADER :: 58 // RIFF, an 18-byte "fmt " and the "fact" chunk required for float
 	count := len(samples[0])
 	assert(len(samples[1]) == count)
+	out := make([]byte, WAV_HEADER + count * 8, allocator)
+	header := wav_header(sample_rate, count)
+	copy(out, header[:])
+	for i in 0 ..< count {
+		for side in 0 ..< 2 {
+			endian.unchecked_put_u32le(out[WAV_HEADER + i * 8 + side * 4:], transmute(u32)f32(samples[side][i]))
+		}
+	}
+	return out
+}
+
+WAV_HEADER :: 58 // RIFF, an 18-byte "fmt " and the "fact" chunk required for float
+
+// The start of a stereo WAV file with `count` frames of 32-bit float.
+wav_header :: proc(sample_rate, count: int) -> (header: [WAV_HEADER]byte) {
 	size := count * 8
-	out := make([]byte, HEADER + size, allocator)
+	out := header[:]
 	u16le :: proc(b: []byte, v: int) { endian.unchecked_put_u16le(b, u16(v)) }
 	u32le :: proc(b: []byte, v: int) { endian.unchecked_put_u32le(b, u32(v)) }
-	copy(out, "RIFF"); u32le(out[4:], HEADER - 8 + size)
+	copy(out, "RIFF"); u32le(out[4:], WAV_HEADER - 8 + size)
 	copy(out[8:], "WAVEfmt "); u32le(out[16:], 18)
 	u16le(out[20:], 3) // IEEE float
 	u16le(out[22:], 2)
@@ -128,12 +142,7 @@ impulse_format :: proc(samples: [2][]f64, sample_rate: int, allocator := context
 	u16le(out[34:], 32)
 	copy(out[38:], "fact"); u32le(out[42:], 4); u32le(out[46:], count)
 	copy(out[50:], "data"); u32le(out[54:], size)
-	for i in 0 ..< count {
-		for side in 0 ..< 2 {
-			endian.unchecked_put_u32le(out[HEADER + i * 8 + side * 4:], transmute(u32)f32(samples[side][i]))
-		}
-	}
-	return out
+	return
 }
 
 @(private)

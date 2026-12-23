@@ -38,9 +38,19 @@ library_refresh :: proc() {
 	slice.sort_by(app.library[:], proc(a, b: string) -> bool { return StrCmpLogicalW(win.utf8_to_wstring(a), win.utf8_to_wstring(b)) < 0 })
 }
 
-library_load :: proc(index: int) {
-	path, _ := os.join_path({preset_folder(), strings.concatenate({app.library[index], ".txt"}, context.temp_allocator)}, context.temp_allocator)
+library_open :: proc(name: string) {
+	path, _ := os.join_path({preset_folder(), strings.concatenate({name, ".txt"}, context.temp_allocator)}, context.temp_allocator)
 	load_preset(path)
+}
+
+// The preset that is `step` places further in the folder, from the start again after the last.
+library_step :: proc(step: int) {
+	library_refresh()
+	count := len(app.library)
+	if count == 0 { note("There are no presets in the preset folder yet."); return }
+	at, found := slice.linear_search(app.library[:], app.presets[app.preset].name)
+	if !found { at = -1 if step > 0 else count }
+	library_open(app.library[(at + step + count) % count])
 }
 
 choose_preset_folder :: proc() {

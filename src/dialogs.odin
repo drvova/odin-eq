@@ -321,6 +321,7 @@ draw_shortcuts_dialog :: proc(w, h: f32) {
 		{"Ctrl+O, Ctrl+S", "Open, save"},
 		{"Ctrl+Shift+S", "Save as"},
 		{"V, P", "Volume mixer, plugins"},
+		{"R", "Record to a file"},
 		{"L", "Light or dark"},
 	}
 	@(static, rodata) right := []Row{
@@ -332,10 +333,10 @@ draw_shortcuts_dialog :: proc(w, h: f32) {
 		{"", "Listening"},
 		{"Space", "Bypass"},
 		{"B", "Compare"},
-		{"M, D", "Mute, dim"},
+		{"M, D, N", "Mute, dim, night mode"},
 		{"1, 2, 3", "Set the volume to a stored level"},
 		{"F2, F3, F4", "Output A, B or C"},
-		{"T", "Tone generator"},
+		{"T, G", "Tone generator, meters"},
 	}
 	ROW, TITLE, COLUMN, GAP :: 28, 36, 340, 32
 	r := dialog_frame("Keyboard shortcuts", w, h, 2 * COLUMN + GAP + 40, 48 + 2 * TITLE + f32(max(len(left), len(right)) - 2) * ROW + 70)

@@ -4,16 +4,17 @@ import "core:math"
 
 Frame :: [2]f64
 
-@(private) SMOOTH_BLOCK   :: 16    // frames between coefficient updates
+SMOOTH_BLOCK :: 16    // frames between coefficient updates
 @(private) SMOOTH_SECONDS :: 0.010 // one-pole time constant
 @(private) SETTLED        :: 1e-7
 
-@(private)
+// One filter on one channel. `stage_aim` gives it a goal and `stage_run` glides there.
 Stage :: struct {
 	current, target: Coeffs,
 	a1, a2, a3:      f64,
 	ic1, ic2:        f64, // integrator memory
 	running:         bool,
+	held:            bool, // keeps running while flat
 }
 
 // Real-time filter chain. `processor_set` and `processor_run` must be called from
@@ -22,16 +23,26 @@ Processor :: struct {
 	stages:    [4][STAGE_COUNT]Stage,
 	running:   [4][STAGE_COUNT]int, // ordered slot indices, including release tails
 	count:     [4]int,
+	detectors: [MAX_BANDS]Detector, // by slot
+	listening: [MAX_BANDS]int, // slots of the dynamic bands
+	listeners: int,
 	gain:      f64,
 	gain_goal: f64,
 	wet:       f64, // 1 = equalized, 0 = bypassed
 	wet_goal:  f64,
+	removed:      f64, // how much of the music itself is taken out, 1 = only the change is left
+	removed_goal: f64,
 	alpha:     f64,
+	rate:      f64,
 }
+
+// How far filters glide in one SMOOTH_BLOCK.
+stage_glide :: proc(sample_rate: f64) -> f64 { return 1 - math.exp(-SMOOTH_BLOCK / (SMOOTH_SECONDS * sample_rate)) }
 
 processor_init :: proc(p: ^Processor, sample_rate: f64) {
 	p^ = {
-		alpha     = 1 - math.exp(-SMOOTH_BLOCK / (SMOOTH_SECONDS * sample_rate)),
+		alpha     = stage_glide(sample_rate),
+		rate      = sample_rate,
 		gain      = 0, // fades in from silence
 		gain_goal = 1,
 		wet       = 1,
@@ -42,6 +53,17 @@ processor_init :: proc(p: ^Processor, sample_rate: f64) {
 processor_set :: proc(p: ^Processor, program: ^Program) {
 	p.gain_goal = program.gain
 	p.wet_goal  = 0 if program.bypass else 1
+	p.removed_goal = 1 if program.only_change else 0
+	p.listeners = 0
+	for d, slot in program.dynamics {
+		detector := &p.detectors[slot]
+		if !d.on { detector.on = false; continue }
+		if !detector.on { detector^ = {} }
+		detector.band = d
+		for &full, lane in detector.full { full = program.stages[lane][slot] }
+		p.listening[p.listeners] = slot
+		p.listeners += 1
+	}
 	for side in 0 ..< len(p.stages) {
 		// The previous last slot may still need to fade out after a deletion
 		// or a channel change. Never move its integrators to the new lane.
@@ -50,14 +72,9 @@ processor_set :: proc(p: ^Processor, program: ^Program) {
 		p.count[side] = 0
 		for c, slot in program.stages[side][:n] {
 			stage := &p.stages[side][slot]
-			if c.g != 0 {
-				if !stage.running {
-					stage^ = {current = coeffs_bypassed(c), running = true}
-				}
-				stage.target = c
-			} else if stage.running {
-				stage.target = coeffs_bypassed(stage.current)
-			}
+			listens := slot < MAX_BANDS && program.dynamics[slot].on
+			stage_aim(stage, coeffs_share(c, p.detectors[slot].share) if listens && c.g != 0 else c)
+			stage.held = listens && c.g != 0
 			if stage.running {
 				p.running[side][p.count[side]] = slot
 				p.count[side] += 1
@@ -73,6 +90,11 @@ processor_run :: proc(p: ^Processor, frames: []Frame) {
 		block := frames[start:min(start + SMOOTH_BLOCK, len(frames))]
 		dry: [SMOOTH_BLOCK]Frame
 		copy(dry[:], block)
+		for slot in p.listening[:p.listeners] {
+			d := &p.detectors[slot]
+			detector_run(d, block, p.rate)
+			for c, lane in d.full { if c.g != 0 { p.stages[lane][slot].target = coeffs_share(c, d.share) } }
+		}
 
 		lane_run(p, block, 0)
 		lane_run(p, block, 1)
@@ -88,8 +110,10 @@ processor_run :: proc(p: ^Processor, frames: []Frame) {
 		// Arrive exactly, so that a flat setting leaves samples unaltered.
 		if abs(p.gain_goal - p.gain) < 1e-12 { p.gain = p.gain_goal }
 		if abs(p.wet_goal - p.wet) < 1e-12 { p.wet = p.wet_goal }
+		if abs(p.removed_goal - p.removed) < 1e-12 { p.removed = p.removed_goal }
 		gain_step := (p.gain_goal - p.gain) * p.alpha / f64(len(block))
 		wet_step  := (p.wet_goal - p.wet) * p.alpha / f64(len(block))
+		removed_step := (p.removed_goal - p.removed) * p.alpha / f64(len(block))
 		for &frame, i in block {
 			p.gain += gain_step
 			p.wet  += wet_step
@@ -98,6 +122,8 @@ processor_run :: proc(p: ^Processor, frames: []Frame) {
 			} else if p.wet != 1 {
 				frame = dry[i] + (frame - dry[i]) * p.wet
 			}
+			p.removed += removed_step
+			if p.removed != 0 { frame -= dry[i] * p.removed }
 			frame *= p.gain
 		}
 	}
@@ -119,7 +145,17 @@ lane_run :: proc(p: ^Processor, block: []Frame, side: int) {
 	p.count[side] = kept
 }
 
-@(private)
+// A zero filter fades the stage out, after which it stops running.
+stage_aim :: proc(s: ^Stage, c: Coeffs) {
+	if c.g != 0 {
+		if !s.running { s^ = {current = coeffs_bypassed(c), running = true} }
+		s.target = c
+	} else if s.running {
+		s.target = coeffs_bypassed(s.current)
+	}
+}
+
+// At most SMOOTH_BLOCK frames at a time.
 stage_run :: proc(s: ^Stage, block: []Frame, side: int, alpha: f64) {
 	from := s.current
 	if s.current != s.target || s.a1 == 0 {
@@ -139,7 +175,7 @@ stage_run :: proc(s: ^Stage, block: []Frame, side: int, alpha: f64) {
 		s.a2 = c.g * s.a1
 		s.a3 = c.g * s.a2
 	}
-	if from == s.target && from == coeffs_bypassed(from) {
+	if !s.held && from == s.target && from == coeffs_bypassed(from) {
 		s.running = false
 		return
 	}

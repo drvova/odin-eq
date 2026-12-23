@@ -8,6 +8,7 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import win "core:sys/windows"
+import "core:unicode/utf8"
 import rl "vendor:raylib"
 import "vendor:raylib/rlgl"
 import tt "vendor:stb/truetype"
@@ -189,7 +190,7 @@ UI :: struct {
 	refused:       bool,
 
 	// How far each of these has opened, from 0 to 1; see glide.
-	shown:         struct { tone, list, scrim, dialog, card, menu, tip, message, light: f32 },
+	shown:         struct { tone, meters, list, scrim, dialog, card, menu, tip, message, light: f32 },
 	eased:         map[Eased_Key]Eased,
 	frame:         int,
 	still:         bool, // no motion: everything opens at once
@@ -1098,7 +1099,7 @@ ruler :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, tint: rl.Color,
 
 // ---- Number field: drag to adjust, click to type ----
 
-Number_Format :: enum { Hertz, Decibels, Plain, Percent, Count, Signed_DB, Octave_Slope, Limit_DB, Milliseconds }
+Number_Format :: enum { Hertz, Decibels, Plain, Percent, Count, Signed_DB, Octave_Slope, Limit_DB, Milliseconds, Loudness }
 
 format_number :: proc(v: f64, format: Number_Format) -> string {
 	switch format {
@@ -1120,6 +1121,8 @@ format_number :: proc(v: f64, format: Number_Format) -> string {
 		return fmt.tprintf("%.0f %%", v)
 	case .Milliseconds:
 		return fmt.tprintf("%.2f ms", v)
+	case .Loudness: // always below 0
+		return fmt.tprintf("−%.0f LUFS", abs(v))
 	case .Limit_DB: // both ways
 		return fmt.tprintf("±%.1f dB", v)
 	case .Octave_Slope:
@@ -1225,6 +1228,43 @@ knob :: proc(id: Id, centre: rl.Vector2, radius: f32, value: ^f64, lo, hi, origi
 	cap := radius - 6
 	raised_disc(centre, cap, lit(theme.knob, warm), ui.active == id)
 	rl.DrawLineEx(at(centre, angle, cap * 0.4), at(centre, angle, cap - 2), 2, theme.text)
+	return
+}
+
+Text_Input :: struct { buffer: [64]u8, length: int }
+
+text_input_string :: proc(input: ^Text_Input) -> string { return string(input.buffer[:input.length]) }
+
+// The one text field of a dialog, which has the keyboard while the dialog shows.
+text_input :: proc(r: rl.Rectangle, input: ^Text_Input, hint: string) -> (changed: bool) {
+	insert :: proc(input: ^Text_Input, r: rune) -> bool {
+		encoded, size := utf8.encode_rune(r)
+		if r < ' ' || input.length + size > len(input.buffer) { return false }
+		copy(input.buffer[input.length:], encoded[:size])
+		input.length += size
+		return true
+	}
+	if !ui.blocked {
+		for ch := rl.GetCharPressed(); ch != 0; ch = rl.GetCharPressed() { changed |= insert(input, ch) }
+		control := rl.IsKeyDown(.LEFT_CONTROL) || rl.IsKeyDown(.RIGHT_CONTROL)
+		if control && rl.IsKeyPressed(.V) {
+			for ch in string(rl.GetClipboardText()) { changed |= insert(input, ch) }
+		}
+		if (rl.IsKeyPressed(.BACKSPACE) || rl.IsKeyPressedRepeat(.BACKSPACE)) && input.length > 0 {
+			_, size := utf8.decode_last_rune(input.buffer[:input.length])
+			input.length = 0 if control else input.length - size
+			changed = true
+		}
+	}
+	sunken(r, 7)
+	outline(r, theme.accent, 7, 1.5)
+	icon({r.x + 18, r.y + r.height / 2}, .Search, theme.muted)
+	content := text_input_string(input)
+	inner := rl.Rectangle{r.x + 36, r.y, r.width - 46, r.height}
+	if content == "" { text(inner, hint, theme.faint) } else { text(inner, content) }
+	if int(rl.GetTime() * 2) % 2 == 0 {
+		rl.DrawRectangleRec({inner.x + (text_width(content) if content != "" else 0) + 1, r.y + 8, 1.5, r.height - 16}, theme.accent)
+	}
 	return
 }
 
@@ -1389,7 +1429,7 @@ draw_dialog :: proc(w, h: f32) {
 	glide(&shown.scrim, open)
 	glide(&shown.dialog, open)
 	if shown.scrim == 0 { ui.dialog = .None; return }
-	rl.DrawRectangleRec({0, 0, w, h}, fade(theme.bg, 0.6 * shown.scrim))
+	rl.DrawRectangleRec({0, 0, w, h}, fade(theme.bg, (1 if ui.dialog == .Blind else 0.6) * shown.scrim)) // the meters behind the blind test would tell
 	ui.blocked = !open
 	defer ui.blocked = false
 	emerge(shown.dialog, {w / 2, h / 2}, 0.95)
@@ -1407,6 +1447,10 @@ draw_dialog :: proc(w, h: f32) {
 	case .Hot_Keys:       draw_hot_keys_dialog(w, h)
 	case .Phone:          draw_phone_dialog(w, h)
 	case .Plugins:        draw_plugins_dialog(w, h)
+	case .App_Presets:    draw_app_presets_dialog(w, h)
+	case .Blind:          draw_blind_dialog(w, h)
+	case .Headphones:     draw_headphones_dialog(w, h)
+	case .Balance:        draw_balance_dialog(w, h)
 	}
 }
 
@@ -1459,7 +1503,7 @@ section :: proc(r: rl.Rectangle, title: string) {
 // Everything about playback that is set once and then left alone.
 @(private="file")
 draw_settings_dialog :: proc(w, h: f32) {
-	r := dialog_frame("Settings", w, h, 556, 524)
+	r := dialog_frame("Settings", w, h, 556, 632)
 	x, y, width := r.x + 20, r.y + 48, r.width - 40
 	section({x, y, width, 28}, "Devices")
 	y += 32
@@ -1492,6 +1536,18 @@ draw_settings_dialog :: proc(w, h: f32) {
 	explain({x, y, width, 30}, "How far Dim turns the volume down")
 	text({x, y, 200, 30}, "Dim by")
 	number_field({"dim-level", 0}, {r.x + r.width - 20 - 88, y + 1, 88, 28}, &app.monitor.dim_db, -40, -3, .Decibels)
+	y += 36
+	explain({x, y, width, 30}, "Turns down only what is louder than this, for films and ads at night. Music is often around -10 LUFS, speech around -23")
+	toggle({"night", 0}, {x, y, width, 30}, &app.monitor.night, "Night mode: limit the loudness (N)")
+	if app.monitor.night { number_field({"night-limit", 0}, {x + width - 132, y + 1, 88, 28}, &app.monitor.night_lufs, -50, -10, .Loudness) } // after the switch, as below
+	y += 36
+	explain({x, y, width, 30}, "Below the volume shown here, adds the bass and treble that ears lose as it gets quieter. Kept for each output")
+	if toggle({"fuller", 0}, {x, y, width, 30}, &app.monitor.fuller, "Fuller sound at low volume") && app.monitor.fuller { app.monitor.normal_db = app.volume_db }
+	if app.monitor.fuller { number_field({"normal-volume", 0}, {x + width - 132, y + 1, 88, 28}, &app.monitor.normal_db, -80, 0, .Decibels) } // after the switch, which covers the row
+	y += 36
+	explain({x, y, width, 30}, "Fades the sound out over the last minute, then mutes it")
+	text({x, y, 200, 30}, "Sleep timer")
+	draw_sleep_menu({x + width - 132, y + 1, 132, 28})
 	y += 36
 	explain({x, y, width, 30}, "Holds a speaker back that is closer than the other: 1 ms for every 34 cm. Kept for each output")
 	text({x, y, 200, 30}, "Delay, left and right")

@@ -17,15 +17,23 @@ Monitor :: struct {
 	cutoff_hz, feed_db:          f64, // low-pass corner and opposite/direct ratio in dB at DC
 	delay_ms:                    [2]f64, // of left and right, up to MAX_DELAY_MS
 	inspect_hz, inspect_q:       f64, // zero Hz releases the audition
+	fuller:                      bool, // make up for what ears lose below `normal_db`
+	normal_db:                   f64, // the volume at which music sounds right
+	night:                       bool, // see night.odin
+	night_lufs:                  f64,
 }
 
 @(private)
 Monitor_Target :: struct {
 	mix:        [2]dsp.Frame, // how much of left and right each side gets, including master volume
 	headroom:   bool,
+	night:      bool,
+	night_lufs: f64,
 	delay:      [2]int, // frames
 	pole, feed: f64,
 	g, k:       f64, // warped centre and damping of the inspection band
+	quiet:      [dsp.QUIET_STAGES]dsp.Coeffs,
+	glide:      f64, // of `quiet`, see dsp.stage_glide
 }
 
 @(private)
@@ -34,11 +42,15 @@ Monitor_State :: struct {
 	pole, feed, lp: f64,
 	g, k, wet:      f64,
 	ic1, ic2:       dsp.Frame,
+	quiet:          [2][dsp.QUIET_STAGES]dsp.Stage,
 }
 
 // Compile on the publishing thread at the output rate, including upsampling.
 @(private)
 monitor_target :: proc(m: Monitor, volume_db, rate: f64) -> (target: Monitor_Target) {
+	volume := volume_db + (m.dim_db if m.dim else 0)
+	target.glide = dsp.stage_glide(rate)
+	if m.fuller { target.quiet = dsp.quiet_filters(m.normal_db - volume, rate) }
 	if !m.mute {
 		switch m.listen {
 		case .Stereo: target.mix = {{1, 0}, {0, 1}}
@@ -47,7 +59,7 @@ monitor_target :: proc(m: Monitor, volume_db, rate: f64) -> (target: Monitor_Tar
 		case .Left:   target.mix = {{1, 0}, {0, 0}}
 		case .Right:  target.mix = {{0, 0}, {0, 1}}
 		}
-		gain := math.pow(10, (volume_db + (m.dim_db if m.dim else 0)) / 20)
+		gain := math.pow(10, volume / 20)
 		if m.invert { gain = -gain }
 		for &side in target.mix { side *= gain }
 		if m.balance_db != 0 {
@@ -55,6 +67,7 @@ monitor_target :: proc(m: Monitor, volume_db, rate: f64) -> (target: Monitor_Tar
 		}
 	}
 	target.headroom = m.headroom
+	target.night, target.night_lufs = m.night, m.night_lufs
 	target.delay = delay_frames(m.delay_ms, rate)
 	warp :: proc(hz, rate: f64) -> f64 {
 		return math.tan(math.PI * clamp(hz, dsp.FREQ_MIN, min(dsp.FREQ_MAX, 0.49 * rate)) / rate)
@@ -82,6 +95,7 @@ approach :: proc(value: ^f64, goal, alpha: f64) {
 monitor_run :: proc(s: ^Monitor_State, target: Monitor_Target, alpha: f64, block: []dsp.Frame) {
 	if target.g > 0 || s.wet > 0 { inspect_run(s, target, alpha, block) }
 	if target.feed > 0 || s.feed > 0 { crossfeed_run(s, target, alpha, block) }
+	quiet_run(s, target, block)
 	steady := target.mix == s.mix
 	if steady && s.mix == ([2]dsp.Frame{{1, 0}, {0, 1}}) { return }
 	for &frame in block {
@@ -90,6 +104,18 @@ monitor_run :: proc(s: ^Monitor_State, target: Monitor_Target, alpha: f64, block
 		}
 		left, right := frame * s.mix[0], frame * s.mix[1]
 		frame = {left[0] + left[1], right[0] + right[1]}
+	}
+}
+
+@(private="file")
+quiet_run :: proc(s: ^Monitor_State, target: Monitor_Target, block: []dsp.Frame) {
+	for &stages, side in s.quiet {
+		for &stage, i in stages {
+			dsp.stage_aim(&stage, target.quiet[i])
+			for start := 0; start < len(block) && stage.running; start += dsp.SMOOTH_BLOCK {
+				dsp.stage_run(&stage, block[start:min(start + dsp.SMOOTH_BLOCK, len(block))], side, target.glide)
+			}
+		}
 	}
 }
 

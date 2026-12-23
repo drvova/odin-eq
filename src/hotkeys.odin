@@ -18,8 +18,8 @@ foreign user32 {
 
 // Also the names in the settings file and the OSC addresses.
 Action :: enum {
-	Volume, Volume_Up, Volume_Down, Volume_1, Volume_2, Volume_3, Mute, Dim,
-	Output_A, Output_B, Output_C, Mono, Bypass, Compare, Power, Show,
+	Volume, Volume_Up, Volume_Down, Volume_1, Volume_2, Volume_3, Mute, Dim, Night,
+	Output_A, Output_B, Output_C, Next_Preset, Previous_Preset, Mono, Bypass, Compare, Power, Show,
 }
 
 @(private="file", rodata)
@@ -27,7 +27,8 @@ ACTION_NAMES := [Action]string{
 	.Volume = "Volume",
 	.Volume_Up = "Volume up", .Volume_Down = "Volume down",
 	.Volume_1 = "Stored volume 1", .Volume_2 = "Stored volume 2", .Volume_3 = "Stored volume 3",
-	.Mute = "Mute", .Dim = "Dim", .Output_A = "Output A", .Output_B = "Output B", .Output_C = "Output C",
+	.Mute = "Mute", .Dim = "Dim", .Night = "Night mode", .Output_A = "Output A", .Output_B = "Output B", .Output_C = "Output C",
+	.Next_Preset = "Next preset", .Previous_Preset = "Previous preset",
 	.Mono = "Mono", .Bypass = "Bypass", .Compare = "Compare A/B", .Power = "Start or stop EQ", .Show = "Show EQ",
 }
 
@@ -103,6 +104,7 @@ perform :: proc(action: Action, on: Maybe(bool) = nil) {
 	#partial switch action {
 	case .Mute:    app.monitor.mute = switched(app.monitor.mute, on)
 	case .Dim:     app.monitor.dim = switched(app.monitor.dim, on)
+	case .Night:   if switched(app.monitor.night, on) != app.monitor.night { toggle_night() }
 	case .Mono:    app.monitor.listen = .Mono if switched(app.monitor.listen == .Mono, on) else .Stereo
 	case .Bypass:  if switched(app.bypass, on) != app.bypass { toggle_bypass() }
 	case .Power:   if switched(audio_wanted(), on) != audio_wanted() { toggle_power() }
@@ -120,6 +122,8 @@ perform :: proc(action: Action, on: Maybe(bool) = nil) {
 	case .Output_A:    switch_output(0)
 	case .Output_B:    switch_output(1)
 	case .Output_C:    switch_output(2)
+	case .Next_Preset:     library_step(1)
+	case .Previous_Preset: library_step(-1)
 	case .Show:        window_show(win.HWND(rl.GetWindowHandle()))
 	}
 }

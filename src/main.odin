@@ -12,7 +12,7 @@ import "audio"
 import "dsp"
 import "remote"
 
-Dialog :: enum { None, Auto_EQ, Crossfeed, Engine, Settings, Stereo_Import, Setup, Shortcuts, Replace_WAV, Mixer, Hot_Keys, Phone, Plugins }
+Dialog :: enum { None, Auto_EQ, Crossfeed, Engine, Settings, Stereo_Import, Setup, Shortcuts, Replace_WAV, Mixer, Hot_Keys, Phone, Plugins, App_Presets, Blind, Headphones, Balance }
 
 // A convolution filter, loaded from a file or made by Auto-EQ.
 Filter :: struct {
@@ -45,6 +45,7 @@ Comparison :: struct {
 	enabled:     bool, // show the Compare row
 	reference:   dsp.State,
 	reference_name: string, // owned; "" when the reference is no EQ
+	only_change: bool, // B is what the present EQ adds and takes away, instead of `reference`
 	program:     dsp.Program,
 	preamp_db:   f64,
 	listen_b:    bool, // play the reference instead of the current
@@ -81,11 +82,13 @@ App :: struct {
 	osc:             Osc_Config,
 	phone:           Phone,
 	inserts:         [dynamic]Insert, // see plugins.odin
+	app_presets:     [dynamic]App_Preset, // see follow.odin
 	mixer:           audio.Mixer, // filled only while its dialog shows
 	mixer_scroll:    f32,
 	compare:         Comparison,
 	tone:            audio.Tone,
 	tone_open:       bool,
+	meters_open:     bool, // takes the place of the tone panel
 	dialog:          Dialog,
 	light:           bool,
 	list_hidden:     bool,
@@ -161,6 +164,7 @@ Compile_Key :: struct {
 }
 
 DIM_DB :: -20 // until the user sets another level
+NIGHT_LUFS :: -30 // the same
 
 app: App
 revision: int
@@ -189,6 +193,7 @@ run_app :: proc(minimized: bool) {
 	app.graph.all_curves = true
 	app.fit_limit, app.fit_bands = 6, 8
 	app.monitor.cutoff_hz, app.monitor.feed_db, app.monitor.dim_db = 650, -9.5, DIM_DB
+	app.monitor.night_lufs = NIGHT_LUFS
 	app.volume_keys = {-18, -12, -6}
 	app.osc.port = OSC_PORT
 	app.compare.reference.auto_preamp = true
@@ -212,6 +217,7 @@ run_app :: proc(minimized: bool) {
 	library_refresh()
 	if app.source == "" && app.output == "" { open_setup() }
 	defer session_save()
+	defer follow_end() // first, so that the EQ from before is what gets saved
 	defer route_restore()
 	tray_init()
 	defer tray_destroy()
@@ -220,6 +226,7 @@ run_app :: proc(minimized: bool) {
 	remote_init()
 	defer remote_destroy()
 	defer phone_close()
+	defer finish_recording()
 	if minimized { win.ShowWindow(win.HWND(rl.GetWindowHandle()), win.SW_SHOWMINNOACTIVE) }
 
 	was_focused := true
@@ -230,6 +237,10 @@ run_app :: proc(minimized: bool) {
 		hot_keys_update()
 		remote_update()
 		phone_update()
+		follow_update()
+		sleep_update()
+		record_update()
+		headphones_update()
 		focused := rl.IsWindowFocused()
 		// Half the rate is plenty for the meters while the user works elsewhere.
 		rate: i32 = 60 if focused || rl.IsCursorOnScreen() else 30
@@ -283,10 +294,12 @@ draw :: proc() {
 	w, h := ui.width, ui.height
 	shown := &ui.shown
 	glide(&shown.tone, app.tone_open)
+	glide(&shown.meters, app.meters_open)
 	glide(&shown.list, !app.list_hidden)
 	main_width := w - snap(SIDE * shown.list)
 	tone_height := snap(TONE_HEIGHT * shown.tone)
-	controls := h - DOCK - STATUS - tone_height
+	meters_height := snap(METERS_HEIGHT * shown.meters)
+	controls := h - DOCK - STATUS - tone_height - meters_height
 	base := controls - LISTEN_HEIGHT
 
 	display({GAP, TOP, main_width - GAP * (2 - shown.list / 2), base - TOP - GAP / 2})
@@ -313,6 +326,14 @@ draw :: proc() {
 		if shown.tone < 1 { rl.BeginScissorMode(0, i32(controls), i32(w), i32(tone_height)) }
 		tone_row({0, controls, w, TONE_HEIGHT})
 		if shown.tone < 1 { rl.EndScissorMode() }
+		ui.blocked = modal
+	}
+	if meters_height > 0 {
+		y := controls + tone_height
+		ui.blocked = modal || shown.meters < 1
+		if shown.meters < 1 { rl.BeginScissorMode(0, i32(y), i32(w), i32(meters_height)) }
+		meters_row({0, y, w, METERS_HEIGHT})
+		if shown.meters < 1 { rl.EndScissorMode() }
 		ui.blocked = modal
 	}
 	bottom_dock({0, h - DOCK - STATUS, w, DOCK})
@@ -358,10 +379,13 @@ shortcuts :: proc() {
 	case rl.IsKeyPressed(.ONE):    app.volume_db = app.volume_keys[0]
 	case rl.IsKeyPressed(.TWO):    app.volume_db = app.volume_keys[1]
 	case rl.IsKeyPressed(.THREE):  app.volume_db = app.volume_keys[2]
+	case rl.IsKeyPressed(.N):      toggle_night()
+	case rl.IsKeyPressed(.R):      toggle_recording()
 	case rl.IsKeyPressed(.B):      toggle_comparison()
 	case rl.IsKeyPressed(.V):      app.dialog = .Mixer
 	case rl.IsKeyPressed(.P):      open_plugins()
 	case rl.IsKeyPressed(.T):      toggle_tone_panel()
+	case rl.IsKeyPressed(.G):      toggle_meters()
 	case rl.IsKeyPressed(.I):      app.inspect = app.selected >= 0 && !app.inspect
 	case rl.IsKeyPressed(.L):      cycle_theme()
 	case rl.IsKeyPressed(.F2):     switch_output(0)
@@ -463,6 +487,11 @@ toggle_bypass :: proc() {
 	app.inspect = app.inspect && !app.bypass
 }
 
+toggle_night :: proc() {
+	app.monitor.night = !app.monitor.night
+	if app.monitor.night { note("Night mode: loud parts are turned down to %.0f LUFS.", app.monitor.night_lufs) } else { note("Night mode is off.") }
+}
+
 toggle_comparison :: proc() {
 	app.compare.enabled = !app.compare.enabled
 	if !app.compare.enabled { app.compare.listen_b = false }
@@ -470,6 +499,7 @@ toggle_comparison :: proc() {
 
 set_reference :: proc(state: dsp.State, name: string) {
 	app.compare.reference = state
+	app.compare.only_change = false
 	set_string(&app.compare.reference_name, name)
 	revision += 1
 }
@@ -482,7 +512,10 @@ reset_eq :: proc() {
 	app.preset = 0
 }
 
-toggle_tone_panel :: proc() { app.tone_open = !app.tone_open }
+toggle_tone_panel :: proc() {
+	app.tone_open = !app.tone_open
+	if app.tone_open { app.meters_open = false }
+}
 
 inspecting :: proc() -> bool { return app.inspect && app.selected >= 0 && !app.bypass }
 
@@ -529,8 +562,18 @@ compile :: proc() {
 		band := &app.eq.bands[app.selected]
 		monitor.inspect_hz, monitor.inspect_q = band.freq, band.q
 	}
+	tone, bypass := app.tone, app.bypass
+	if app.dialog == .Balance {
+		// Exactly what the new bands will change: the EQ is on, and nothing mixes the two sides.
+		tone, bypass = balance_tone(), false
+		monitor.listen, monitor.crossfeed, monitor.inspect_hz = .Stereo, false, 0
+	}
 	c := &app.compare
-	key := Compile_Key{app.eq, display_rate(), app.bypass, app.tone, app.volume_db, monitor, c.listen_b, c.enabled && c.match, c.offset, revision}
+	// Two filtered sounds that nearly cancel can still peak where neither does, which Auto cannot foresee.
+	change := c.only_change && reference_heard() && !bypass
+	monitor.headroom ||= change
+	volume := app.volume_db + sleep_fade_db()
+	key := Compile_Key{app.eq, display_rate(), bypass, tone, volume, monitor, reference_heard(), c.enabled && c.match, c.offset, revision}
 	if key == app.compiled { return }
 	rebuild := key.rate != app.compiled.rate || key.revision != app.compiled.revision
 	if rebuild || key.eq != app.compiled.eq {
@@ -545,10 +588,11 @@ compile :: proc() {
 	app.compiled = key
 	if app.engine.running {
 		program := &app.program
-		if c.enabled && c.listen_b { program = &c.program }
-		program.bypass = app.bypass
+		if key.listen_b && !c.only_change { program = &c.program }
+		program.only_change = change
+		program.bypass = bypass
 		program.gain = math.pow(10, listening_preamp() / 20)
-		audio.engine_publish(app.engine, program, app.tone, app.volume_db, monitor)
+		audio.engine_publish(app.engine, program, tone, volume, monitor)
 	}
 }
 
@@ -556,14 +600,14 @@ compile :: proc() {
 // loudness of the current EQ; if it would clip there, both come down together.
 listening_preamp :: proc() -> f64 {
 	c := &app.compare
-	if !c.enabled { return app.preamp_db }
+	if !c.enabled || c.only_change { return app.preamp_db }
 	current, reference := app.preamp_db, c.preamp_db
 	if c.match {
 		matched := current + c.delta + c.offset
 		excess := max(matched - reference, 0) // its own preamp is the most it can take
 		current, reference = current - excess, matched - excess
 	}
-	return reference if c.listen_b else current
+	return reference if reference_heard() else current
 }
 
 start_audio :: proc() {

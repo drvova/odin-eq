@@ -76,5 +76,6 @@ switch_output :: proc(index: int) {
 keep_shared :: proc(monitor: audio.Monitor) -> audio.Monitor {
 	m, now := monitor, app.monitor
 	m.mute, m.dim, m.dim_db, m.listen, m.headroom = now.mute, now.dim, now.dim_db, now.listen, now.headroom
+	m.night, m.night_lufs = now.night, now.night_lufs
 	return m
 }

@@ -21,8 +21,9 @@ if "%~1"=="test" goto :test
 
 rem The small C++ runtime goes into the exe, because a fresh Windows has no VCRUNTIME140.dll.
 rem The rest of the C library is part of Windows since version 10.
-set LINK_FLAGS=-extra-linker-flags:"/NODEFAULTLIB:msvcrt.lib /NODEFAULTLIB:vcruntime.lib /NODEFAULTLIB:libucrt.lib libcmt.lib libvcruntime.lib ucrt.lib"
-if "%~1"=="debug" "%ODIN%" build src -out:build\eq-debug.exe -resource:src\eq.rc -debug -vet -strict-style & exit /b
+rem States and programs of 512 bands live on the stack, and the usual 1 MB was more than half used.
+set LINK_FLAGS=-extra-linker-flags:"/STACK:4194304 /NODEFAULTLIB:msvcrt.lib /NODEFAULTLIB:vcruntime.lib /NODEFAULTLIB:libucrt.lib libcmt.lib libvcruntime.lib ucrt.lib"
+if "%~1"=="debug" "%ODIN%" build src -out:build\eq-debug.exe -resource:src\eq.rc -debug -vet -strict-style -extra-linker-flags:"/STACK:4194304" & exit /b
 "%ODIN%" build src -out:build\eq.exe -resource:src\eq.rc -o:speed -subsystem:windows -vet -strict-style %LINK_FLAGS% || exit /b 1
 if "%~1"=="setup" "%ODIN%" build src -out:build\odin-eq-setup.exe -resource:src\setup.rc -define:INSTALLER=true -o:speed -subsystem:windows -vet -strict-style %LINK_FLAGS% || exit /b 1
 if "%~1"=="run" start "" build\eq.exe

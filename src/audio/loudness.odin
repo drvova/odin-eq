@@ -36,6 +36,7 @@ Loudness :: struct {
 	step_size: int, // frames
 	count:     int, // frames in the current step
 	sum:       f64,
+	energy:    f64, // weighted, the mean of the last block
 	steps:     [SHORT_STEPS]f64, // mean energy of the latest ones, a ring
 	total:     int, // steps so far
 	// How many windows had each loudness, so that hours of music need no more memory.
@@ -85,6 +86,7 @@ loudness_clear :: proc(l: ^Loudness) {
 loudness_run :: proc(l: ^Loudness, block: []dsp.Frame) {
 	if sync.atomic_exchange(&l.reset, false) { loudness_clear(l) }
 	measure_peak(l, block)
+	l.energy = 0
 	for frame in block {
 		x := frame
 		for &f in l.weighting {
@@ -93,7 +95,9 @@ loudness_run :: proc(l: ^Loudness, block: []dsp.Frame) {
 			f.s[1] = f.b[2] * x - f.a[1] * y
 			x = y
 		}
-		l.sum += x[0] * x[0] + x[1] * x[1]
+		energy := x[0] * x[0] + x[1] * x[1]
+		l.sum += energy
+		l.energy += energy / f64(len(block))
 		l.count += 1
 		if l.count == l.step_size { finish_step(l) }
 	}
@@ -117,7 +121,7 @@ finish_step :: proc(l: ^Loudness) {
 	for v, i in reading { sync.atomic_store(&l.shown[i], transmute(u32)f32(v)) }
 }
 
-@(private="file")
+@(private)
 level :: proc(energy: f64) -> f64 { return -0.691 + 10 * math.log10(energy) if energy > 0 else NO_LOUDNESS }
 
 @(private="file")

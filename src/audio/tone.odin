@@ -12,6 +12,7 @@ Tone :: struct {
 	channel:  dsp.Channel,
 	freq:     f64,
 	level_db: f64, // sine: peak; noise: RMS
+	pan_db:   f64, // positive attenuates left, negative attenuates right
 }
 
 @(private) PINK_SECTIONS :: 7
@@ -65,12 +66,19 @@ generator_init :: proc(g: ^Generator, rate: f64) {
 // Replaces the program with the test signal, with short fades on every change.
 @(private)
 generator_run :: proc(g: ^Generator, tone: Tone, block: []dsp.Frame) {
-	silent := g.gains[0] + g.gains[1] < 1e-7
+	silent := abs(g.gains[0]) + abs(g.gains[1]) < 1e-7
 	if !tone.on && silent && g.program_gain > 1 - 1e-7 { return }
 	if silent { g.freq = tone.freq }
 
 	level := math.pow(10, tone.level_db / 20) if tone.on else 0
-	goals := dsp.Frame{level if dsp.affects(tone.channel, 0) else 0, level if dsp.affects(tone.channel, 1) else 0}
+	goals: dsp.Frame
+	switch tone.channel {
+	case .Both, .Mid: goals = {level, level}
+	case .Left:       goals = {level, 0}
+	case .Right:      goals = {0, level}
+	case .Side:       goals = {level, -level}
+	}
+	goals *= {math.pow(10, -max(tone.pan_db, 0) / 20), math.pow(10, min(tone.pan_db, 0) / 20)}
 	program_goal := 0.0 if tone.on else 1.0
 	warped := math.tan(math.PI * min(g.freq, 0.45 * g.rate) / g.rate)
 	for &frame in block {

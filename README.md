@@ -56,9 +56,12 @@ The setup is not signed, so Windows may warn about an unknown publisher.
 | All shortcuts | F1 |
 | Bypass | Space |
 | Mute, dim | M, D |
+| Night mode | N |
+| Record what plays | R |
 | Output A, B or C | F2, F3, F4 |
 | Volume mixer | V |
 | Plugins | P |
+| Stereo image and history | G |
 | The same while another app is in front | Settings > Shortcuts > Hot keys |
 | Set the volume to a stored level | 1, 2, 3, or the keys above the volume; right-click one to store the present volume |
 | Compare with a reference | **A/B**; choose the reference beside it |
@@ -92,6 +95,14 @@ games and calls.
 **Convolution** loads mono or stereo WAV impulse responses (16, 24 or 32-bit PCM, 32
 or 64-bit float), converts them to the source rate and shows their response.
 
+**Find headphones** (in the preset menu) searches the 8,800 results of the [AutoEq](https://github.com/jaakkopasanen/AutoEq)
+project. *Use EQ* opens the finished EQ for a headphone; Ctrl+Z brings back yours. *Measurement* loads the
+curve instead, for Auto-EQ, and the target AutoEq used if you have not chosen one. *As target* makes Auto-EQ aim for the
+sound of that headphone: load the measurement of your own, then the other one as target. Take both from the
+same person, because everyone measures a little differently.
+Crinacle's measurements are not published there, only the finished EQs. The same model can be listed several times, measured by
+different people. The list and your choice come from GitHub. EQ uses the internet for nothing else.
+
 **Outputs A, B and C** switch between, say, headphones, a second pair and speakers. Each remembers
 its device, exclusive mode and upsampling, volume, balance, delay, crossfeed, EQ, convolution and undo
 steps. An unused one starts as a copy of the present one. If two share a device and a filter,
@@ -113,9 +124,51 @@ A volume knob takes over once it reaches the present volume, so nothing jumps. S
 one value when pressed and 0 when released.
 
 **OSC** is off until you turn it on, for this PC only or for your network; there it has no password.
-Send `/eq/volume` with a level in dB, or the name of an action: `/eq/mute`, `/eq/dim`, `/eq/mono`,
+Send `/eq/volume` with a level in dB, or the name of an action: `/eq/mute`, `/eq/dim`, `/eq/night`, `/eq/mono`,
 `/eq/bypass`, `/eq/compare` and `/eq/power` with 1 or 0, or without a value to change over;
-`/eq/volume_up`, `/eq/volume_down`, `/eq/volume_1` to `_3`, `/eq/output_a` to `_c` and `/eq/show`.
+`/eq/volume_up`, `/eq/volume_down`, `/eq/volume_1` to `_3`, `/eq/output_a` to `_c`, `/eq/next_preset`,
+`/eq/previous_preset` and `/eq/show`.
+
+**High-pass, low-pass and notch** bands have no gain. The first two remove what is below or above
+their frequency, by 12, 24, 36 or 48 dB per octave. A notch removes one frequency, such
+as mains hum. Pick them on the band's card. Other apps read them too: a steep one is saved as
+several ordinary filters, which EQ puts together again.
+
+**Dynamic bands** work only while the music is loud in their own range, for example to tame a voice
+that turns harsh when it gets loud. Turn on *Dyn* on the band's card and set the level it starts from. It changes the
+sound by 1 dB for every 2 dB above that, up to the band's gain. While music plays, the graph shows
+what it does at the moment. Presets keep these bands, but Equalizer APO has none, so there they are
+off. A saved WAV leaves them out.
+
+**Fuller sound at low volume** (Settings) adds the bass and treble that ears lose as music gets
+quieter, after the equal-loudness contours of ISO 226. Turning it on takes the present volume as the
+normal one, where it adds nothing. The boost stays smaller than what the volume takes away, so it cannot clip.
+
+**Night mode** (N) turns down only what is louder than a limit, for films and ads at night. Quiet
+parts stay as they are, so turn the volume up until speech is clear. Set the limit in the settings. A sudden bang
+may still rise a little above it for a moment.
+
+**Sleep timer** (Settings) fades the sound out over its last minute and then mutes it. EQ keeps running,
+so nothing gets loud when an app plays on; press M to hear it again.
+
+**Recording** (R) saves what plays to a WAV file, after EQ and before the volume, night mode and
+the other listening controls. It is 32-bit float at the rate of the music, so nothing clips. One hour takes
+about 1.4 GB at 48 kHz. The file ends at 4 GB or when the sample rate changes.
+
+**Change only** (in the same menu) makes B play what your EQ adds and takes away, without the music
+itself. Silence means that it does nothing to this sound. It is usually quieter than the music, and it follows
+the bands while you move them.
+
+**Blind test** (in the menu beside A/B) finds out whether you really hear what your EQ does. X is A or
+B at random, both equally loud, and you say which, ten times. Nine right is more than luck: guessing
+gets there in about 1 of 100 tests.
+
+**Presets by app** (in the preset menu) opens a preset when an app comes to the front. It stays while you
+look at other windows. When the app closes, your EQ returns, unless you chose another preset or
+output in the meantime.
+
+**Stereo image and history** (G) shows how wide the music is, whether left and right would cancel
+each other in mono, and the last 20 seconds by pitch.
 
 **Plugins** (P) puts up to eight VST 3 effects before the EQ, for all outputs. EQ finds them in
 `C:\Program Files\Common Files\VST3` and `%LOCALAPPDATA%\Programs\Common\VST3`. They have to be
@@ -124,7 +177,7 @@ Plugins run inside EQ, so one that crashes closes EQ too. If that happens within
 loading, EQ starts with all plugins off the next time.
 
 **Phone remote**: turn it on under Settings > Phone, then scan the code with a phone on the same
-network. It shows the volume, outputs, switches and loudness; there is nothing to install. The code
+network. It shows the volume, outputs, presets, switches, sleep timer and loudness; there is nothing to install. The code
 holds a key, and *New code* shuts out every phone that has the old one. The connection is not
 encrypted, so use it on your own network only.
 
@@ -139,6 +192,11 @@ the true peak, which also counts peaks between samples. A test tone counts as mu
 **Finding peaks by ear**: play the tone, move the slider to one edge of a peak and
 press Start, move to the other edge and press End, then press Peak to cut it. For a
 dip, press Dip to fill it.
+
+**Matching left and right by ear** (*Match L/R* in the tone panel, T): the same noise plays on both sides.
+Move it until it sits in the middle, for each of eight octaves, and EQ adds bands that turn the louder side down.
+Unlike the balance knob, this also corrects a difference that changes with pitch. To find out whether it comes from the headphones
+or from your ears, put them on the wrong way round: if the noise moves to the other side, it is the headphones.
 
 **Auto-EQ** corrects a measurement toward a target. *Bands* adds ordinary filters you
 can edit. *Precise* makes a minimum-phase convolution filter that follows the

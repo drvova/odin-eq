@@ -4,6 +4,7 @@ import "core:crypto"
 import "core:encoding/json"
 import "core:fmt"
 import "core:net"
+import "core:slice"
 import "core:strings"
 import win "core:sys/windows"
 import rl "vendor:raylib"
@@ -38,6 +39,7 @@ phone: struct {
 	visitors:   [dynamic]^Visitor,
 	address:    string, // owned; "" without a network
 	next_check: f64,
+	library_until: f64, // read the preset folder again after this
 	seen_until: f64, // a phone with the right key asked recently
 }
 
@@ -159,6 +161,16 @@ phone_act :: proc(query: string) -> bool {
 		app.monitor.listen = audio.Listen(int(listen))
 		return true
 	}
+	if minutes, ok := remote.query_number(query, "sleep"); ok {
+		sleep_set(clamp(minutes, 0, 180))
+		return true
+	}
+	if encoded, ok := remote.query_value(query, "preset"); ok {
+		wanted := net.percent_decode(encoded, context.temp_allocator) or_return
+		at := slice.linear_search(app.library[:], wanted) or_return // never a path from outside
+		library_open(app.library[at])
+		return true
+	}
 	name := remote.query_value(query, "action") or_return
 	action := action_named(name) or_return
 	if action == .Volume {
@@ -171,23 +183,37 @@ phone_act :: proc(query: string) -> bool {
 	return true
 }
 
+// As many as surely fit the buffer of a new socket, see `answer`.
+@(private="file")
+phone_presets :: proc() -> []string {
+	left := 16384 // bytes of names
+	for name, i in app.library {
+		left -= len(name) + 3
+		if left < 0 { return app.library[:i] }
+	}
+	return app.library[:]
+}
+
 @(private="file")
 phone_state :: proc() -> string {
 	known :: proc(v: f64) -> Maybe(f64) { return v if v > audio.NO_LOUDNESS else nil } // JSON has no infinity
 	State :: struct {
 		volume, level:                  f64,
 		keys:                           [3]f64,
-		mute, dim, bypass, compare, running: bool,
-		listen, output:                 int,
-		device:                         string,
+		mute, dim, night, bypass, compare, running: bool,
+		listen, output, sleep:          int, // `sleep` in minutes, 0 when off
+		device, preset:                 string,
+		presets:                        []string,
 		short, integrated, range, peak: Maybe(f64),
 	}
+	if rl.GetTime() > phone.library_until { library_refresh(); phone.library_until = rl.GetTime() + 5 }
 	now := audio.engine_loudness(app.engine)
 	data, err := json.marshal(State{
 		volume = app.volume_db, level = f64(app.meter_out), keys = app.volume_keys,
-		mute = app.monitor.mute, dim = app.monitor.dim, bypass = app.bypass, running = audio_wanted(),
+		mute = app.monitor.mute, dim = app.monitor.dim, night = app.monitor.night, bypass = app.bypass, running = audio_wanted(),
 		compare = app.compare.enabled && app.compare.listen_b,
-		listen = int(app.monitor.listen), output = app.slot, device = app.output,
+		listen = int(app.monitor.listen), output = app.slot, sleep = sleep_minutes(), device = app.output,
+		preset = app.presets[app.preset].name, presets = phone_presets(),
 		short = known(now.short), integrated = known(now.integrated), range = known(now.range), peak = known(now.peak),
 	}, allocator = context.temp_allocator)
 	return string(data) if err == nil else "{}"

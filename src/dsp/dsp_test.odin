@@ -1,6 +1,7 @@
 package dsp
 
 import "core:math"
+import "core:strings"
 import "core:testing"
 
 @(private="file")
@@ -37,7 +38,7 @@ rbj_db :: proc(b: Band, freq: f64) -> f64 {
 	c, alpha := math.cos(w0), math.sin(w0) / (2 * b.q)
 	r := 2 * math.sqrt(A) * alpha
 	n, d: [3]f64
-	switch b.type {
+	#partial switch b.type {
 	case .Peak:
 		n = {1 + alpha * A, -2 * c, 1 - alpha * A}
 		d = {1 + alpha / A, -2 * c, 1 - alpha / A}
@@ -58,6 +59,7 @@ rbj_db :: proc(b: Band, freq: f64) -> f64 {
 @(test)
 response_matches_rbj_cookbook :: proc(t: ^testing.T) {
 	for type in Filter_Type {
+		if !has_gain(type) { continue }
 		for gain in ([]f64{-12, -3, 6, 18}) {
 			for q in ([]f64{0.5, 0.71, 4}) {
 				for fc in ([]f64{40, 1000, 12_000}) {
@@ -173,9 +175,9 @@ preset_round_trip :: proc(t: ^testing.T) {
 @(test)
 preset_reports_unsupported_lines :: proc(t: ^testing.T) {
 	s, skipped := preset_parse("\ufeffPreamp: -6.1 dB\r\n# note\r\nFilter 1: ON PK Fc 38 Hz Gain 8.0 dB Q 1.00\r\nFilter 2: ON LP Fc 90 Hz\r\nFilter 3: ON LS Fc 90 Hz Gain 3 dB\r\nChannel: SUB\r\nFilter 4: ON PK Fc 50 Hz Gain 2 dB Q 1\r\n")
-	testing.expect_value(t, s.count, 1)
+	testing.expect_value(t, s.count, 2)
 	testing.expect_value(t, s.preamp, -6.1)
-	testing.expect_value(t, skipped, 4)
+	testing.expect_value(t, skipped, 3)
 }
 
 @(test)
@@ -248,4 +250,158 @@ measurement_number_formats :: proc(t: ^testing.T) {
 	whole, ok := curve_parse("20,83\n1000,80\n") // whole numbers, comma-separated
 	defer delete(whole)
 	testing.expect(t, ok && whole[0].freq == 20 && abs(whole[0].db - whole[1].db - 3) < 1e-9)
+}
+
+// Against the textbook formulas of analogue filters, which these follow far below half the rate.
+@(test)
+passes_and_notch_have_the_textbook_response :: proc(t: ^testing.T) {
+	for type in ([]Filter_Type{.High_Pass, .Low_Pass, .Notch}) {
+		for q in ([]f64{0.5, 0.707, 4}) {
+			for rate in ([]f64{48_000, 192_000}) {
+				c := coeffs_make({type = type, enabled = true, freq = 200, q = q, gain = 7}, rate) // the gain is ignored
+				for freq in ([]f64{20, 100, 180, 300, 1000}) {
+					x := freq / 200
+					below := math.hypot(1 - x * x, x / q)
+					want: f64
+					#partial switch type {
+					case .High_Pass: want = x * x / below
+					case .Low_Pass:  want = 1 / below
+					case .Notch:     want = abs(1 - x * x) / below
+					}
+					got := coeffs_response_db(c, freq, rate)
+					testing.expectf(t, abs(got - 20 * math.log10(want)) < 0.15, "%v Q %v at %v Hz: %v, want %v", type, q, freq, got, 20 * math.log10(want))
+				}
+			}
+		}
+	}
+	s := state_of(Band{type = .High_Pass, enabled = true, freq = 200, q = 0.707})
+	program, _ := program_make(&s, FS)
+	program.gain = 1
+	p := new(Processor); defer free(p)
+	processor_init(p, FS)
+	processor_set(p, &program)
+	testing.expect(t, abs(measure_db(p, 50, 0) + 24.1) < 0.1)
+}
+
+@(test)
+passes_and_notch_in_presets :: proc(t: ^testing.T) {
+	s := state_of(
+		Band{type = .High_Pass, enabled = true, freq = 30, q = 0.71},
+		Band{type = .Notch, enabled = true, freq = 50, q = 10, channel = .Left},
+		Band{type = .Low_Pass, freq = 15_000, q = 1.2, channel = .Side},
+	)
+	text := preset_format(&s, 0)
+	defer delete(text)
+	got, skipped := preset_parse(text)
+	testing.expect(t, got == s && skipped == 0, text)
+	plain, none := preset_parse("Filter 1: ON HP Fc 30 Hz\nFilter 2: ON LP Fc 15000 Hz\nFilter 3: ON NO Fc 50 Hz\n")
+	testing.expect(t, none == 0 && plain.count == 3 && abs(plain.bands[0].q - 0.7071) < 1e-4)
+}
+
+// Against the formula of Butterworth filters, 1 / (1 + x^2n) in power.
+@(test)
+steep_passes_are_butterworth :: proc(t: ^testing.T) {
+	for type in ([]Filter_Type{.High_Pass, .Low_Pass}) {
+		for steeper in 0 ..= MAX_STEEPER {
+			program := program_of(Band{type = type, enabled = true, freq = 200, q = math.SQRT_TWO / 2, steeper = steeper})
+			defer free(program)
+			for freq in ([]f64{50, 100, 180, 200, 230, 400, 800}) {
+				x := freq / 200 if type == .Low_Pass else 200 / freq
+				want := -10 * math.log10(1 + math.pow(x, f64(4 * (steeper + 1))))
+				got := program_response_db(program, 0, freq, FS)
+				testing.expectf(t, abs(got - want) < 0.1 + 0.01 * abs(want), "%v %d at %v Hz: %v, want %v", type, steeper, freq, got, want)
+			}
+		}
+	}
+	// The real filter, in one channel and turned off again.
+	band := Band{type = .High_Pass, channel = .Right, enabled = true, freq = 200, q = 0.7071, steeper = 3}
+	program := program_of(band)
+	defer free(program)
+	p := new(Processor); defer free(p)
+	processor_init(p, FS)
+	processor_set(p, program)
+	testing.expect(t, abs(measure_db(p, 100, 1) + 48.2) < 0.2)
+	testing.expect(t, abs(measure_db(p, 100, 0)) < 0.01)
+	band.enabled = false
+	off := program_of(band)
+	defer free(off)
+	processor_set(p, off)
+	testing.expect(t, abs(measure_db(p, 100, 1)) < 0.01 && p.count == {})
+}
+
+// States and programs are large, so a test with several keeps them off the stack.
+@(private="file")
+program_of :: proc(bands: ..Band) -> ^Program {
+	s := new(State); defer free(s)
+	for b in bands { band_add(s, b) }
+	p := new(Program)
+	p^, _ = program_make(s, FS)
+	p.gain = 1
+	return p
+}
+
+@(test)
+steep_passes_in_presets :: proc(t: ^testing.T) {
+	s := state_of(
+		Band{type = .High_Pass, enabled = true, freq = 30, q = 0.71, steeper = 3},
+		Band{type = .Peak, enabled = true, freq = 1000, gain = 3, q = 1},
+		Band{type = .Low_Pass, freq = 15_000, q = 1.2, channel = .Side, steeper = 1},
+	)
+	text := preset_format(&s, 0)
+	defer delete(text)
+	got, skipped := preset_parse(text)
+	testing.expect(t, got == s && skipped == 0, text)
+
+	// Another app sees the same sound, and so does EQ after an edit there.
+	plain, _ := strings.replace_all(text, SLOPE_TAG, "# edited", context.temp_allocator)
+	parts, none := preset_parse(plain)
+	testing.expect(t, none == 0 && parts.count == 7)
+	one, many := program_of(..s.bands[:s.count]), program_of(..parts.bands[:parts.count])
+	defer { free(one); free(many) }
+	for freq in ([]f64{20, 25, 30, 40, 200}) { testing.expect(t, abs(program_response_db(one, 0, freq, FS) - program_response_db(many, 0, freq, FS)) < 0.05) }
+	edited, _ := strings.replace(text, "Fc 30.00", "Fc 31.00", 1, context.temp_allocator)
+	got, skipped = preset_parse(edited)
+	testing.expect(t, got.count == 6 && skipped == 0 && got.bands[0].freq == 31)
+}
+
+@(test)
+steep_passes_are_limited :: proc(t: ^testing.T) {
+	steep := Band{type = .High_Pass, enabled = true, freq = 30, q = 0.71, steeper = 3}
+	full := new(State); defer free(full)
+	// There is room for a limited number, and a removed one makes room again.
+	for _ in 0 ..< MAX_STEEP { _, ok := band_add(full, steep); testing.expect(t, ok) }
+	_, ok := band_add(full, steep)
+	testing.expect(t, !ok && full.count == MAX_STEEP)
+	band_remove(full, 3)
+	index: int
+	index, ok = band_add(full, steep)
+	testing.expect(t, ok && full.bands[index].extra == 4)
+}
+
+@(test)
+only_the_change_is_left :: proc(t: ^testing.T) {
+	p := new(Processor); defer free(p)
+	play :: proc(p: ^Processor, program: ^Program, freq: f64, side := 0) -> f64 {
+		program.only_change = true
+		processor_init(p, FS)
+		processor_set(p, program)
+		return measure_db(p, freq, side)
+	}
+	// Twice the level is the music and as much again; half the level leaves half of it out.
+	double := program_of(Band{type = .Peak, enabled = true, freq = 1000, gain = 20 * math.log10(2.0), q = 4, channel = .Left}); defer free(double)
+	testing.expect(t, abs(play(p, double, 1000)) < 0.01)
+	testing.expect(t, play(p, double, 50) < -40)
+	testing.expect(t, play(p, double, 1000, 1) < -200, "the other channel is unchanged, so nothing is left")
+	half := program_of(Band{type = .Peak, enabled = true, freq = 1000, gain = -20 * math.log10(2.0), q = 4}); defer free(half)
+	testing.expect(t, abs(play(p, half, 1000) + 6.02) < 0.01)
+	gone := program_of(Band{type = .Notch, enabled = true, freq = 1000, q = 4}); defer free(gone)
+	testing.expect(t, abs(play(p, gone, 1000)) < 0.01)
+	// And back to the music, exactly.
+	flat := new(Program); defer free(flat)
+	flat.gain = 1
+	processor_set(p, flat)
+	frames := make([]Frame, 96_000); defer delete(frames)
+	for &f, i in frames { f = math.sin(f64(i)) }
+	processor_run(p, frames)
+	testing.expect(t, frames[95_999] == Frame(math.sin(f64(95_999))))
 }

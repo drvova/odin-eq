@@ -83,7 +83,7 @@ shape_guess :: proc(c: Shape, x, wanted: ^[MATCH_POINTS]f64, ratio: f64) -> (s: 
 // positive, and with it the filter stable. The level at 0 Hz stays exact.
 @(private="file")
 shape_refine :: proc(start: Shape, x, wanted: ^[MATCH_POINTS]f64) -> Shape {
-	STEPS :: 12
+	STEPS :: 40 // a wide low-pass in the treble needs most of them, others stop early
 	Normal :: struct { m: [4][4]f64, v: [4]f64, error: f64 }
 	evaluate :: proc(p: [4]f64, n0: f64, x, wanted: ^[MATCH_POINTS]f64) -> (s: Shape, n: Normal) {
 		s = {math.exp(p[0]), math.exp(p[1]), math.exp(p[2]), math.exp(p[3]), n0}
@@ -105,7 +105,8 @@ shape_refine :: proc(start: Shape, x, wanted: ^[MATCH_POINTS]f64) -> Shape {
 	}
 
 	p := [4]f64{start.g, start.k, start.n2, start.n1}
-	for &v in p { v = math.ln(max(v, 1e-8)) } // the zeros can be 0; a low band tunes to about 1e-5
+	// The zeros can be 0, where the steps below would leave them. A low band tunes to about 1e-5.
+	for &v, i in p { v = math.ln(max(v, 1e-8 if i < 2 else 1e-3)) }
 	best, normal := evaluate(p, start.n0, x, wanted)
 	damping := 1e-3
 	for _ in 0 ..< STEPS {

@@ -20,7 +20,6 @@ import "remote"
 @(private="file") CURVE_FILTER  :: "Frequency response (*.csv, *.txt)\x00*.csv;*.txt\x00All files\x00*.*\x00\x00"
 
 // `name` is what a save suggests. Returns "" when cancelled. The result lives in the temporary allocator.
-@(private="file")
 file_dialog :: proc(save: bool, title, filter: string, extension := "txt", folder := "", name := "") -> string {
 	path: [win.MAX_PATH_WIDE]u16
 	_ = win.utf8_to_utf16(path[:len(path) - 1], name)
@@ -57,23 +56,36 @@ load_preset :: proc(path: string) {
 	state, skipped := dsp.preset_parse(content)
 	// Without a preamp in the file, nothing would keep the boosts from clipping.
 	state.auto_preamp = is_pdf(path) && !strings.contains(content, "Preamp:")
+	// Saving over a file that was not read completely would lose the rest of it.
+	complete := skipped == 0 && moved == 0 && strings.equal_fold(filepath.ext(path), ".txt")
+	open_state(state, preset_label(path), path if complete else "", filepath.base(path), skipped, moved)
+}
+
+// A preset that is not in a file, so that Save asks for one.
+open_preset_text :: proc(name, content: string) -> bool {
+	state, skipped := dsp.preset_parse(content)
+	return open_state(state, name, "", name, skipped, 0)
+}
+
+// `shown` is what messages call it.
+@(private="file")
+open_state :: proc(state: dsp.State, name, path, shown: string, skipped, moved: int) -> bool {
 	if state.count == 0 && state.tilt == 0 && state.contrast == 0 {
-		warn("%s contains no supported EQ filters.", filepath.base(path))
-		return
+		warn("%s contains no supported EQ filters.", shown)
+		return false
 	}
 	commit_history(now = true)
 	app.eq = state
 	select_band(-1)
-	// Saving over a file that was not read completely would lose the rest of it.
-	complete := skipped == 0 && moved == 0 && strings.equal_fold(filepath.ext(path), ".txt")
-	use_preset(preset_label(path), path if complete else "", state)
+	use_preset(name, path, state)
 	if moved > 0 {
-		warn("Opened %s and moved %s up to 20 Hz, the lowest EQ offers.", filepath.base(path), counted(moved, "band"))
+		warn("Opened %s and moved %s up to 20 Hz, the lowest EQ offers.", shown, counted(moved, "band"))
 	} else if skipped > 0 {
-		warn("Opened %s, but skipped %s, so it may sound different.", filepath.base(path), counted(skipped, "unsupported line"))
+		warn("Opened %s, but skipped %s, so it may sound different.", shown, counted(skipped, "unsupported line"))
 	} else {
-		note("Opened %s", filepath.base(path))
+		note("Opened %s", shown)
 	}
+	return true
 }
 
 @(private="file")
@@ -189,10 +201,14 @@ open_measurement :: proc() {
 }
 
 open_target :: proc() {
-	if path := file_dialog(false, "Open target", CURVE_FILTER); path != "" && load_curve(&app.target, path) {
-		set_string(&app.target_path, path)
-		app.hidden -= {.Target}
-	}
+	if path := file_dialog(false, "Open target", CURVE_FILTER); path != "" { load_target(path) }
+}
+
+load_target :: proc(path: string) -> bool {
+	if !load_curve(&app.target, path) { return false }
+	set_string(&app.target_path, path)
+	app.hidden -= {.Target}
+	return true
 }
 
 open_bounds :: proc() {
@@ -331,8 +347,8 @@ write_precise_wav :: proc(base: string) {
 		if error != nil { warn("%s could not be saved.", filepath.base(names[i])); return }
 	}
 	for b in app.eq.bands[:app.eq.count] {
-		if b.enabled && b.gain != 0 && (b.channel == .Mid || b.channel == .Side) {
-			warn("Saved %d files without the Mid and Side bands, which a stereo WAV can't hold.", len(WAV_RATES))
+		if dsp.band_works(b) && (b.is_dynamic || b.channel == .Mid || b.channel == .Side) {
+			warn("Saved %d files without the Mid, Side and dynamic bands, which a stereo WAV can't hold.", len(WAV_RATES))
 			return
 		}
 	}
@@ -445,6 +461,7 @@ Session :: struct {
 	osc:            Osc_Config,
 	phone:          Phone,
 	plugins:        []Saved_Plugin,
+	app_presets:    []App_Preset,
 	light:          bool,
 	channel:        int,
 	export_without_headroom: bool,
@@ -552,7 +569,9 @@ restore_output :: proc(session: ^Output_Session, index: int) -> (ok: bool) {
 	if app.monitor.feed_db == 0 { app.monitor.feed_db = -9.5 }
 	if app.monitor.dim_db == 0 { app.monitor.dim_db = DIM_DB }
 	if app.monitor.listen < min(audio.Listen) || app.monitor.listen > max(audio.Listen) { app.monitor.listen = .Stereo }
-
+	if app.monitor.night_lufs == 0 { app.monitor.night_lufs = NIGHT_LUFS }
+	app.monitor.night_lufs = clamp(app.monitor.night_lufs, -50, -10)
+	app.monitor.normal_db = clamp(app.monitor.normal_db, -80, 0)
 	for &ms in app.monitor.delay_ms { ms = clamp(ms, 0, audio.MAX_DELAY_MS) }
 
 	select_filter(0)
@@ -624,7 +643,7 @@ session_save :: proc(only_changes := false) {
 	for control, action in app.midi {
 		if control.kind != .None { append(&midi, Saved_Midi{action = fmt.tprint(action), kind = control.kind, channel = control.channel, number = control.number}) }
 	}
-	session.plugins = plugins_session()
+	session.plugins, session.app_presets = plugins_session(), app.app_presets[:]
 	session.midi, session.osc, session.phone = midi[:], app.osc, app.phone
 	data, err := json.marshal(session, {pretty = true}, context.temp_allocator)
 	eq := dsp.preset_format(&app.eq, app.eq.preamp, context.temp_allocator)
@@ -677,6 +696,7 @@ session_load :: proc() -> (resume: bool) {
 		if action, known := reflect.enum_from_name(Action, s.action); known && usable({s.key, s.modifiers}) { app.hot_keys[action] = {s.key, s.modifiers} }
 	}
 	plugins_restore(session.plugins)
+	app_presets_restore(session.app_presets)
 	app.phone.on = session.phone.on
 	set_string(&app.phone.key, session.phone.key)
 	for s in session.midi {

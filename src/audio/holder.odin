@@ -104,13 +104,21 @@ app_sessions_free :: proc(sessions: []App_Session) { for &s in sessions { releas
 // The product description of the program, as Task Manager shows it, or its file name.
 @(private)
 process_name :: proc(id: u32) -> string {
+	name, _ := program_of(id)
+	return name
+}
+
+// The same and the name of its file. Both are temporary, and empty when Windows does not tell.
+program_of :: proc(id: u32) -> (name, file: string) {
 	process := win.OpenProcess(win.PROCESS_QUERY_LIMITED_INFORMATION, false, id)
-	if process == nil { return "" }
+	if process == nil { return }
 	defer win.CloseHandle(process)
 	path: [win.MAX_PATH_WIDE]u16
 	length := u32(len(path))
-	if !QueryFullProcessImageNameW(process, 0, raw_data(path[:]), &length) { return "" }
+	if !QueryFullProcessImageNameW(process, 0, raw_data(path[:]), &length) { return }
 	wide := cstring16(raw_data(path[:]))
+	full, _ := win.wstring_to_utf8(wide, -1, context.temp_allocator)
+	file = filepath.base(full)
 
 	if size := win.GetFileVersionInfoSizeW(wide, nil); size > 0 {
 		info := make([]byte, size, context.temp_allocator)
@@ -121,13 +129,12 @@ process_name :: proc(id: u32) -> string {
 			key := description_key(languages^)
 			value: [^]u16
 			if win.VerQueryValueW(raw_data(info), win.utf8_to_wstring(key), (^rawptr)(&value), &bytes) && bytes > 1 {
-				name, _ := win.wstring_to_utf8(cstring16(value), -1, context.temp_allocator)
-				if name = strings.trim_space(name); name != "" { return name }
+				description, _ := win.wstring_to_utf8(cstring16(value), -1, context.temp_allocator)
+				if description = strings.trim_space(description); description != "" { return description, file }
 			}
 		}
 	}
-	full, _ := win.wstring_to_utf8(wide, -1, context.temp_allocator)
-	return filepath.stem(full)
+	return filepath.stem(file), file
 }
 
 @(private="file")

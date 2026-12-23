@@ -9,6 +9,8 @@ import "core:strings"
 @(private) DECODE_MS :: "Copy: L=L+R R=L+-1*R"
 @(private) SHAPE_TAG :: "# Odin EQ shape: "
 @(private) FITTED_TAG :: "# Odin EQ auto" // the next filter is Auto-EQ's; its Origin follows
+@(private) SLOPE_TAG :: "# Odin EQ slope" // the next filters are one steep band; how many, and its Q, follow
+@(private) DYNAMIC_TAG :: "# Odin EQ dynamic" // the next filter is dynamic; its threshold and whether it is on follow
 
 // Reads the Equalizer APO / AutoEq parametric text format. Lines that look like
 // settings but are not supported are counted in `skipped`, so the caller can tell
@@ -19,6 +21,8 @@ preset_parse :: proc(text: string) -> (s: State, skipped: int) {
 	supported := true // false while inside a "Channel:" section we cannot represent
 	fitted    := false
 	origin: Origin
+	dynamic_on, is_dynamic: bool
+	threshold: f64
 	it := strings.trim_prefix(text, "\ufeff")
 	for raw in strings.split_lines_iterator(&it) {
 		line := strings.trim_space(raw)
@@ -28,6 +32,19 @@ preset_parse :: proc(text: string) -> (s: State, skipped: int) {
 		}
 		if strings.has_prefix(line, FITTED_TAG) {
 			origin, fitted = read_origin(line[len(FITTED_TAG):])
+			continue
+		}
+		if strings.has_prefix(line, DYNAMIC_TAG) {
+			threshold, dynamic_on, is_dynamic = read_dynamic(line[len(DYNAMIC_TAG):])
+			continue
+		}
+		if strings.has_prefix(line, SLOPE_TAG) && supported {
+			if band, ok := read_steep(line[len(SLOPE_TAG):], &it); ok {
+				band.channel = channel
+				if fitted { band.fitted, band.origin = true, origin }
+				if _, added := band_add(&s, band); !added { skipped += 1 }
+				fitted, is_dynamic = false, false
+			}
 			continue
 		}
 		if line == "" || line[0] == '#' { continue }
@@ -62,9 +79,10 @@ preset_parse :: proc(text: string) -> (s: State, skipped: int) {
 			if ok && supported {
 				band.channel = channel
 				if fitted { band.fitted, band.origin = true, origin }
+				if is_dynamic { band.is_dynamic, band.threshold, band.enabled = true, threshold, dynamic_on }
 				_, ok = band_add(&s, band)
 			}
-			fitted = false
+			fitted, is_dynamic = false, false
 			if !ok || !supported { skipped += 1 }
 		case:
 			skipped += 1
@@ -101,11 +119,23 @@ preset_format :: proc(s: ^State, applied_preamp_db: f64, allocator := context.al
 				names := [Channel]string{.Both = "all", .Left = "L", .Right = "R", .Mid = "L", .Side = "R"}
 				fmt.sbprintf(&b, "Channel: %s\n", names[channel])
 			}
-			n += 1
 			if o := band.origin; band.fitted {
 				fmt.sbprintf(&b, "%s %d %d %.2f %.2f %.3f\n", FITTED_TAG, int(o.type), int(o.channel), o.freq, o.gain, o.q)
 			}
-			fmt.sbprintf(&b, "%s\n", filter_line(band, n))
+			// Other apps have no such filter. Off is closer to it than always on.
+			line := band
+			if band.is_dynamic {
+				fmt.sbprintf(&b, "%s %.2f %d\n", DYNAMIC_TAG, band.threshold, int(band.enabled))
+				line.enabled = false
+			}
+			if band.steeper > 0 {
+				line.q = math.round(line.q * 1000) / 1000 // as the tag has it, see read_steep
+				fmt.sbprintf(&b, "%s %d %.3f\n", SLOPE_TAG, band.steeper + 1, line.q)
+			}
+			for i in 0 ..= band.steeper {
+				n += 1
+				fmt.sbprintf(&b, "%s\n", filter_line(band_section(line, i), n))
+			}
 		}
 		if in_matrix { fmt.sbprintf(&b, "%s\nChannel: all\n", DECODE_MS) }
 	}
@@ -114,8 +144,9 @@ preset_format :: proc(s: ^State, applied_preamp_db: f64, allocator := context.al
 
 @(private)
 filter_line :: proc(band: Band, n: int) -> string {
-	names := [Filter_Type]string{.Peak = "PK", .Low_Shelf = "LSC", .High_Shelf = "HSC"}
+	names := [Filter_Type]string{.Peak = "PK", .Low_Shelf = "LSC", .High_Shelf = "HSC", .High_Pass = "HPQ", .Low_Pass = "LPQ", .Notch = "NO"}
 	key := fmt.tprintf("Filter %d", n) if n > 0 else "Filter"
+	if !has_gain(band.type) { return fmt.tprintf("%s: %s %s Fc %.2f Hz Q %.3f", key, "ON" if band.enabled else "OFF", names[band.type], band.freq, band.q) }
 	return fmt.tprintf("%s: %s %s Fc %.2f Hz Gain %.2f dB Q %.3f",
 		key, "ON" if band.enabled else "OFF", names[band.type], band.freq, band.gain, band.q)
 }
@@ -146,6 +177,30 @@ read_shape :: proc(s: ^State, params: string, remaining: ^string) {
 	remaining^ = lines
 }
 
+// Like read_shape: one band again only if every filter is still the one that was written.
+@(private)
+read_steep :: proc(params: string, remaining: ^string) -> (band: Band, ok: bool) {
+	it := params
+	count := int(parse_number(strings.fields_iterator(&it) or_return) or_return)
+	q := parse_number(strings.fields_iterator(&it) or_return) or_return
+	if count < 2 || count > MAX_STEEPER + 1 || q < Q_MIN || q > Q_MAX { return }
+	lines := remaining^
+	for i in 0 ..< count {
+		line := strings.trim_space(strings.split_lines_iterator(&lines) or_return)
+		colon := strings.index_byte(line, ':')
+		if colon < 0 { return }
+		if i == 0 {
+			band = parse_filter(line[colon + 1:]) or_return
+			if !can_steepen(band.type) || band.freq < FREQ_MIN || band.freq > FREQ_MAX { return }
+			band.q, band.steeper, band.extra = q, count - 1, 1
+		}
+		wanted := filter_line(band_section(band, i), 0)
+		if line[colon:] != wanted[strings.index_byte(wanted, ':'):] { return }
+	}
+	remaining^ = lines
+	return band, true
+}
+
 @(private)
 read_origin :: proc(params: string) -> (o: Origin, ok: bool) {
 	it := params
@@ -158,6 +213,17 @@ read_origin :: proc(params: string) -> (o: Origin, ok: bool) {
 	if type < 0 || type >= len(Filter_Type) || channel < 0 || channel >= len(Channel) { return }
 	if v[2] < FREQ_MIN || v[2] > FREQ_MAX || abs(v[3]) > GAIN_MAX || v[4] < Q_MIN || v[4] > Q_MAX { return }
 	return {Filter_Type(type), Channel(channel), v[2], v[3], v[4]}, true
+}
+
+@(private)
+read_dynamic :: proc(params: string) -> (threshold: f64, on, ok: bool) {
+	it := params
+	v: [2]f64
+	for &value in v {
+		token := strings.fields_iterator(&it) or_return
+		value = parse_number(token) or_return
+	}
+	return v[0], v[1] != 0, true
 }
 
 @(private)
@@ -199,17 +265,21 @@ parse_filter :: proc(value: string) -> (band: Band, ok: bool) {
 	case "PK", "PEQ":       band.type = .Peak
 	case "LSC", "LSQ", "LS": band.type = .Low_Shelf
 	case "HSC", "HSQ", "HS": band.type = .High_Shelf
+	// The Q that Equalizer APO takes when none is given.
+	case "HP", "HPQ": band.type, band.q = .High_Pass, math.SQRT_TWO / 2
+	case "LP", "LPQ": band.type, band.q = .Low_Pass, math.SQRT_TWO / 2
+	case "NO":        band.type, band.q = .Notch, 30
 	case: return
 	}
 
-	// Q is mandatory: without it Equalizer APO switches to other shelf definitions.
-	has_freq, has_gain, has_q: bool
+	// For the others Q is mandatory: without it Equalizer APO switches to other shelf definitions.
+	has_freq, level, has_q: bool
 	for word in strings.fields_iterator(&it) {
 		target: ^f64
 		seen:   ^bool
 		switch {
 		case strings.equal_fold(word, "Fc"):   target, seen = &band.freq, &has_freq
-		case strings.equal_fold(word, "Gain"): target, seen = &band.gain, &has_gain
+		case strings.equal_fold(word, "Gain"): target, seen = &band.gain, &level
 		case strings.equal_fold(word, "Q"):    target, seen = &band.q, &has_q
 		case strings.equal_fold(word, "Hz"), strings.equal_fold(word, "dB"): continue
 		case: return
@@ -218,5 +288,5 @@ parse_filter :: proc(value: string) -> (band: Band, ok: bool) {
 		target^ = parse_number(number) or_return
 		seen^ = true
 	}
-	return band, has_freq && has_gain && has_q && band.freq > 0 && band.q > 0
+	return band, has_freq && (!has_gain(band.type) || (level && has_q)) && band.freq > 0 && band.q > 0
 }
