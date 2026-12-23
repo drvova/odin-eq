@@ -399,21 +399,6 @@ outline :: proc(r: rl.Rectangle, color: rl.Color, radius: f32 = 6, thickness: f3
 	for centre, i in corners { rl.DrawRing(centre, max(curve - t, 0), curve, f32(i) * 90, f32(i + 1) * 90, 8, color) }
 }
 
-rule :: proc(x, y0, y1: f32) { rl.DrawRectangleRec({snap(x), y0, 1, y1 - y0}, theme.border) }
-
-dotted :: proc(a, b: rl.Vector2, color: rl.Color) {
-	length := rl.Vector2Distance(a, b)
-	if length < 1 { return }
-	step := (b - a) / length
-	for at := f32(0); at < length; at += 5 { rl.DrawLineEx(a + step * at, a + step * min(at + 1.6, length), 1.2, color) }
-}
-
-fade :: proc(c: rl.Color, alpha: f32) -> rl.Color { return rl.Fade(c, alpha) }
-
-inset :: proc(r: rl.Rectangle, x, y: f32) -> rl.Rectangle {
-	return {r.x + x, r.y + y, r.width - 2 * x, r.height - 2 * y}
-}
-
 // The outline of a rounded rectangle, or of a circle, clockwise.
 @(private="file")
 perimeter :: proc(r: rl.Rectangle, radius: f32) -> (points: [44]rl.Vector2) {
@@ -428,8 +413,9 @@ perimeter :: proc(r: rl.Rectangle, radius: f32) -> (points: [44]rl.Vector2) {
 	return
 }
 
-// A control that stands out from its panel, or is pushed into it while `down`.
-raised :: proc(r: rl.Rectangle, fill: rl.Color, radius: f32, down := false) {
+// A control that stands out from its panel, or is pushed into it while `down`. One that
+// fills a frame casts no shadow, which would fall outside the frame.
+raised :: proc(r: rl.Rectangle, fill: rl.Color, radius: f32, down := false, framed := false) {
 	vertex :: proc(p: rl.Vector2, r: rl.Rectangle, colors: [2]rl.Color) {
 		c := rl.ColorLerp(colors[0], colors[1], clamp((p.y - r.y) / r.height, 0, 1))
 		rlgl.Color4ub(c.r, c.g, c.b, c.a)
@@ -440,7 +426,7 @@ raised :: proc(r: rl.Rectangle, fill: rl.Color, radius: f32, down := false) {
 	if down {
 		face = {rl.ColorLerp(fill, rl.BLACK, theme.drop * 1.4), rl.ColorLerp(fill, rl.BLACK, theme.drop * 0.5)}
 		edge = edge.yx
-	} else {
+	} else if !framed {
 		rounded({area.x - 0.5, area.y + 1, area.width + 1, area.height + 1.5}, fade(rl.BLACK, theme.shadow), radius + 0.5)
 	}
 	t := 1 / ui.font_scale * math.round(ui.font_scale)
@@ -458,6 +444,21 @@ raised :: proc(r: rl.Rectangle, fill: rl.Color, radius: f32, down := false) {
 	rlgl.SetTexture(0)
 }
 
+// A recess in the panel that holds a value or a choice.
+sunken :: proc(r: rl.Rectangle, radius: f32, hot := false) { raised(r, lit(theme.well, hot), radius, down = true) }
+
+// The fill of a control that is on, faint enough for a label in `tint` to stay readable.
+tinted :: proc(tint: rl.Color) -> rl.Color { return rl.ColorLerp(theme.well, tint, 0.1 if app.light else 0.18) }
+
+// A small light, which glows while on.
+lamp :: proc(centre: rl.Vector2, color: rl.Color, on: bool) {
+	if on {
+		rl.DrawCircleV(centre, 7.5, fade(color, 0.12))
+		rl.DrawCircleV(centre, 5.5, fade(color, 0.22))
+	}
+	rl.DrawCircleV(centre, 3.2, color)
+}
+
 raised_disc :: proc(centre: rl.Vector2, radius: f32, fill: rl.Color, down := false) {
 	raised({centre.x - radius, centre.y - radius, 2 * radius, 2 * radius}, fill, radius, down)
 }
@@ -473,6 +474,21 @@ handle :: proc(at: f32, r: rl.Rectangle, tint: rl.Color, id: Id, hot: bool) {
 	if hot { rounded(inset(cap, -3, -3), fade(tint, 0.25), 6) }
 	raised(cap, lit(theme.cap, hot), 3.5, ui.active == id)
 	rounded({x - 1, cap.y + 4, 2, cap.height - 8}, tint, 1)
+}
+
+rule :: proc(x, y0, y1: f32) { rl.DrawRectangleRec({snap(x), y0, 1, y1 - y0}, theme.border) }
+
+dotted :: proc(a, b: rl.Vector2, color: rl.Color) {
+	length := rl.Vector2Distance(a, b)
+	if length < 1 { return }
+	step := (b - a) / length
+	for at := f32(0); at < length; at += 5 { rl.DrawLineEx(a + step * at, a + step * min(at + 1.6, length), 1.2, color) }
+}
+
+fade :: proc(c: rl.Color, alpha: f32) -> rl.Color { return rl.Fade(c, alpha) }
+
+inset :: proc(r: rl.Rectangle, x, y: f32) -> rl.Rectangle {
+	return {r.x + x, r.y + y, r.width - 2 * x, r.height - 2 * y}
 }
 
 // ---- Interaction ----
@@ -543,7 +559,7 @@ button :: proc(id: Id, r: rl.Rectangle, label: string, on := false, tint := rl.C
 	hot := hovered(r) || ui.active == id
 	result := clicked(id, r)
 	color := tint if (tint != {}) else theme.accent
-	raised(r, lit(rl.ColorLerp(theme.field, color, 0.18) if on else theme.field, hot), 7, ui.active == id)
+	raised(r, lit(tinted(color) if on else theme.field, hot), 7, ui.active == id)
 	if on { outline(r, fade(color, 0.55), 7) }
 	text_fitted(inset(r, 6, 0), label, color if on else theme.text, .Body, .Center)
 	return result
@@ -583,7 +599,7 @@ toggle :: proc(id: Id, r: rl.Rectangle, value: ^bool, label: string) -> bool {
 	W, H :: 30, 16
 	track := rl.Rectangle{r.x + r.width - W, r.y + (r.height - H) / 2, W, H}
 	if hot { rounded(inset(track, -3, -3), fade(theme.accent if value^ else theme.muted, 0.25), H / 2 + 3) }
-	rounded(track, theme.accent_fill if value^ else theme.border, H / 2)
+	if value^ { raised(track, theme.accent_fill, H / 2, down = true) } else { sunken(track, H / 2) }
 	raised_disc({track.x + (W - H / 2 if value^ else H / 2), track.y + H / 2}, 6, theme.accent_ink if value^ else theme.text)
 	text({r.x, r.y, r.width - W - 8, r.height}, label, theme.text)
 	return changed
@@ -600,10 +616,11 @@ checkbox :: proc(id: Id, r: rl.Rectangle, value: ^bool, label, tip: string) -> b
 	box := rl.Rectangle{r.x, r.y + (r.height - 13) / 2, 13, 13}
 	if hot { rounded(inset(box, -3, -3), fade(theme.accent if value^ else theme.muted, 0.25), 6) }
 	if value^ {
-		rounded(box, theme.accent_fill, 3)
+		raised(box, theme.accent_fill, 3)
 		icon({box.x + 6.5, box.y + 6.5}, .Check, theme.accent_ink, 11)
 	} else {
-		outline(box, theme.text if hot else theme.muted, 3, 1.2)
+		sunken(box, 3)
+		outline(box, theme.text if hot else theme.faint, 3)
 	}
 	text({r.x + 19, r.y, r.width, r.height}, label)
 	return changed
@@ -618,10 +635,10 @@ FRAME_RADIUS :: 8
 // selected cell beside it, so that no gap shows between their corners.
 // `selected` can lie outside the cells, for none. Returns the cells pressed and under the
 // pointer, or -1.
-switch_cells :: proc(id: Id, r: rl.Rectangle, cells: []rl.Rectangle, selected: int, back, tint: rl.Color) -> (pressed, hot: int) {
+switch_cells :: proc(id: Id, r: rl.Rectangle, cells: []rl.Rectangle, selected: int, tint: rl.Color) -> (pressed, hot: int) {
 	pressed, hot = -1, -1
 	chosen := selected >= 0 && selected < len(cells)
-	rounded(r, back, FRAME_RADIUS)
+	sunken(r, FRAME_RADIUS)
 	for cell, i in cells {
 		cell_id := Id{id.name, id.index * 10 + i}
 		if hovered(cell) || ui.active == cell_id { hot = i }
@@ -635,7 +652,7 @@ switch_cells :: proc(id: Id, r: rl.Rectangle, cells: []rl.Rectangle, selected: i
 	}
 	if chosen {
 		// Opaque, to hide what continues behind it.
-		rounded(cells[selected], rl.ColorAlphaBlend(back, fade(tint, 0.24 if hot == selected else 0.16), rl.WHITE), FRAME_RADIUS)
+		raised(cells[selected], lit(tinted(tint), hot == selected), FRAME_RADIUS, framed = true)
 	}
 	return
 }
@@ -662,14 +679,13 @@ segmented :: proc(id: Id, r: rl.Rectangle, selected: ^int, labels: []string, tin
 		left = right
 	}
 	if enabled {
-		pressed, hot := switch_cells(id, r, cells, selected^, theme.well, color)
+		pressed, hot := switch_cells(id, r, cells, selected^, color)
 		if pressed >= 0 && pressed != selected^ { selected^ = pressed; changed = true }
 		for label, i in labels { text(cells[i], label, color if i == selected^ else (theme.text if i == hot else theme.muted), .Body, .Center) }
 	} else {
-		rounded(r, theme.well, FRAME_RADIUS)
+		sunken(r, FRAME_RADIUS)
 		for label, i in labels { text(cells[i], label, fade(theme.faint, 0.6), .Body, .Center) }
 	}
-	outline(r, theme.border, FRAME_RADIUS) // over the highlight's edge
 	return
 }
 
@@ -806,7 +822,7 @@ number_field :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, format: 
 			ui.edit_len = len(initial)
 		}
 	}
-	if boxed { rounded(r, theme.field if hot || ui.active == id else theme.well) } else { highlight(id, r) }
+	if boxed { sunken(r, 6, hot || ui.active == id) } else { highlight(id, r) }
 	quantity(inner, format_number(value^, format), color, align)
 	return
 }
@@ -928,8 +944,7 @@ dropdown :: proc(id: Id, r: rl.Rectangle, current: string, items: []string, boxe
 	hot: bool
 	choice, opened, hot = menu(id, r, items, selected = selected, divider = divider)
 	if boxed {
-		rounded(r, theme.field if hot else theme.well, 7)
-		outline(r, theme.border, 7)
+		sunken(r, 7, hot)
 	} else if hot {
 		rounded(r, fade(theme.muted, 0.12))
 	}

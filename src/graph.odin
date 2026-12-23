@@ -265,7 +265,7 @@ band_card :: proc(r: rl.Rectangle, i: int) {
 	chosen := 0
 	for type, j in kinds { if b.type == type { chosen = j } }
 	cells := even_cells(types, len(kinds))
-	if pressed, _ := switch_cells({"card-type", 0}, types, cells, chosen, theme.well, color); pressed >= 0 { b.type = kinds[pressed] }
+	if pressed, _ := switch_cells({"card-type", 0}, types, cells, chosen, color); pressed >= 0 { b.type = kinds[pressed] }
 	for type, j in kinds {
 		cell, on := cells[j], b.type == type
 		shape := inset(cell, 11.5, 8)
@@ -277,7 +277,7 @@ band_card :: proc(r: rl.Rectangle, i: int) {
 	for channel, j in channels { if b.channel == channel { chosen = j } }
 	row := rl.Rectangle{r.x + 13, r.y + 84, 123, 25}
 	cells = even_cells(row, len(channels))
-	pressed, hot := switch_cells({"card-channel", 0}, row, cells, chosen, theme.card, color)
+	pressed, hot := switch_cells({"card-channel", 0}, row, cells, chosen, color)
 	if pressed >= 0 { b.channel = channels[pressed] }
 	for channel, j in channels {
 		cell := cells[j]

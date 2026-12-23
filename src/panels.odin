@@ -629,7 +629,7 @@ shape :: proc(x, y: f32) {
 	box := rl.Rectangle{x + 208, y + 49, 109, 39}
 	@(static, rodata) tips := [dsp.Tilt_Range]string{.Full = "Tilt the full range", .Broad = "Tilt a broad range", .Mid = "Tilt the midrange"}
 	cells := even_cells(box, len(dsp.Tilt_Range))
-	pressed, over := switch_cells({"tilt-range", 0}, box, cells, int(app.eq.tilt_range), theme.well, theme.accent)
+	pressed, over := switch_cells({"tilt-range", 0}, box, cells, int(app.eq.tilt_range), theme.accent)
 	if pressed >= 0 { app.eq.tilt_range = dsp.Tilt_Range(pressed) }
 	if over >= 0 { tooltip(tips[dsp.Tilt_Range(over)]) }
 	for range, i in dsp.Tilt_Range {
@@ -743,7 +743,7 @@ monitor_buttons :: proc(x, y: f32) {
 		width := text_width(label) + 20
 		left := r.x + (r.width - width) / 2
 		color := tint if on else theme.text
-		if id.name == "mute" { rl.DrawCircleV({left + 5, r.y + r.height / 2}, 3.5, tint if on else theme.faint) }
+		if id.name == "mute" { lamp({left + 5, r.y + r.height / 2}, tint if on else theme.faint, on) }
 		else { icon({left + 5, r.y + r.height / 2}, .Power, color, 13) }
 		text({left + 20, r.y, width, r.height}, label, color)
 		return pressed
@@ -875,8 +875,7 @@ tone_slider :: proc(r: rl.Rectangle) {
 		app.tone.freq = clamp(graph_freq(r, rl.GetMousePosition().x), dsp.FREQ_MIN, dsp.FREQ_MAX)
 	}
 	x, y := graph_x(r, app.tone.freq), r.y + r.height / 2
-	rounded({r.x - 3, y - 4, r.width + 6, 8}, theme.well, 4)
-	outline({r.x - 3, y - 4, r.width + 6, 8}, theme.border, 4)
+	sunken({r.x - 3, y - 4, r.width + 6, 8}, 4)
 	rounded({r.x, y - 1.5, max(x - r.x, 3), 3}, theme.tone, 1.5)
 	hot := hovered(r) || ui.active == id
 	if hot { rl.DrawCircleV({x, y}, 12, fade(theme.tone, 0.25)) }
@@ -917,8 +916,7 @@ status_bar :: proc(r: rl.Rectangle) {
 	if app.message != "" { message, color = app.message, theme.warn if app.message_is_warning else theme.text }
 	details := rl.Rectangle{r.x + 16, r.y + 4, min(text_width(message, .Small) + 28, area.width + 22), r.height - 8}
 	if highlight({"engine", 0}, details) { tooltip(message if text_width(message, .Small) > area.width else "Engine details") }
-	rl.DrawCircleV({r.x + 27, mid}, 5.5, fade(light, 0.18))
-	rl.DrawCircleV({r.x + 27, mid}, 3, light)
+	lamp({r.x + 27, mid}, light, light != theme.faint)
 	text_fitted(area, message, color, .Small)
 	if clicked({"engine", 0}, details) { app.dialog = .Engine }
 	if healthy {
