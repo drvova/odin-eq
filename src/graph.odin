@@ -125,6 +125,28 @@ result_curve :: proc(cache: ^Filter_Curves, p: ^dsp.Program, side: int, sample_r
 	}
 }
 
+// A curve as drawn. It glides to wherever its filters jump, but follows a drag exactly.
+@(private="file")
+Drawn_Curve :: struct {
+	count, frame: int, // points in use, and when it was last drawn
+	db:           [MAX_POINTS]f32,
+}
+
+@(private="file") drawn_results: [2]Drawn_Curve
+@(private="file") drawn_bands: [dsp.STAGE_COUNT]Drawn_Curve // by slot
+
+@(private="file")
+glide_curve :: proc(d: ^Drawn_Curve, goal: []$T) -> []f32 {
+	jump := ui.still || ui.active != {} || d.count != len(goal) || d.frame != ui.frame - 1
+	d.count, d.frame = len(goal), ui.frame
+	share := glide_share()
+	for &db, i in d.db[:d.count] {
+		left := f32(goal[i]) - db
+		db = f32(goal[i]) if jump || abs(left) < 0.01 else db + left * share
+	}
+	return d.db[:d.count]
+}
+
 graph :: proc(plot: rl.Rectangle) {
 	card := card_area(plot)
 	graph_input(plot, card)
@@ -409,7 +431,7 @@ draw_grid :: proc(plot: rl.Rectangle) {
 draw_crosshair :: proc(plot: rl.Rectangle) {
 	if app.selected < 0 { return }
 	b := app.eq.bands[app.selected]
-	p := node_pos(plot, b)
+	p := node_drawn(plot, b)
 	color := band_color(b)
 	bottom := plot.y + plot.height
 	dotted({p.x, plot.y}, {p.x, bottom}, fade(color, 0.7))
@@ -537,7 +559,9 @@ draw_curves :: proc(plot: rl.Rectangle) {
 		if !selected && (!app.graph.all_curves || !b.enabled) { continue }
 		if (b.channel == .Left && !side_shown(0)) || (b.channel == .Right && !side_shown(1)) { continue }
 		color := band_color(b)
-		for db, i in filter_curve(&current_curves, b.slot, band_coeffs(b, fs), count, fs) {
+		drawn := &drawn_bands[b.slot]
+		if drawn.frame != ui.frame - 1 { drawn^ = {count = count, frame = ui.frame - 1} } // a new one grows from the zero line
+		for db, i in glide_curve(drawn, filter_curve(&current_curves, b.slot, band_coeffs(b, fs), count, fs)) {
 			x, _ := at(plot, i, count)
 			points[i] = {x, graph_y(plot, f64(db))}
 		}
@@ -588,7 +612,7 @@ draw_curves :: proc(plot: rl.Rectangle) {
 
 	// Main response, or A/B comparison when enabled
 	c := &app.compare
-	if c.enabled {
+	if seen := lit_up({"compare", 0}, c.enabled); seen > 0 {
 		// Reference (B) shown as dashed when adjusting match offset, solid otherwise
 		dashed := ui.active == Id{"offset", 0}
 		levels: [MAX_POINTS]f64
@@ -597,7 +621,7 @@ draw_curves :: proc(plot: rl.Rectangle) {
 			x, _ := at(plot, i, count)
 			points[i] = {x, graph_y(plot, db + (c.offset if c.match else 0))}
 		}
-		color := fade(theme.muted, 0.9)
+		color := fade(theme.muted, 0.9 * seen)
 		if dashed {
 			// Dashed draw
 			for i in 1 ..< count {
@@ -611,11 +635,18 @@ draw_curves :: proc(plot: rl.Rectangle) {
 	effect: [2][MAX_POINTS]f64
 	for side in 0 ..< (2 if stereo else 1) {
 		result_curve(&current_curves, &app.program, side, fs, effect[side][:count])
-		if !convolving { continue }
-		for i in 0 ..< count {
-			_, f := at(plot, i, count)
-			effect[side][i] += dsp.curve_at(app.impulse.curves[side], f)
+		if convolving {
+			for i in 0 ..< count {
+				_, f := at(plot, i, count)
+				effect[side][i] += dsp.curve_at(app.impulse.curves[side], f)
+			}
 		}
+		drawn := &drawn_results[side]
+		if side == 1 && drawn.frame != ui.frame - 1 { // the channels part from a common curve
+			drawn^ = drawn_results[0]
+			drawn.frame = ui.frame - 1
+		}
+		for db, i in glide_curve(drawn, effect[side][:count]) { effect[side][i] = f64(db) }
 	}
 	for o, n in app.overlays {
 		if !shown(.Compared) { break }
@@ -709,6 +740,15 @@ node_pos :: proc(plot: rl.Rectangle, b: dsp.Band) -> rl.Vector2 {
 	return {graph_x(plot, b.freq), clamp(graph_y(plot, b.gain), plot.y, plot.y + plot.height)}
 }
 
+// Where the dot is drawn: like a Drawn_Curve, on its way to node_pos after a jump.
+@(private="file")
+node_drawn :: proc(plot: rl.Rectangle, b: dsp.Band) -> rl.Vector2 {
+	at := ease({{"dot", b.slot}, .State}, {f32(math.log2(b.freq)), f32(b.gain)}, 0.004, jump = ui.active != {})
+	moved := b
+	moved.freq, moved.gain = math.pow(2, f64(at.x)), f64(at.y)
+	return node_pos(plot, moved)
+}
+
 @(private="file")
 node_at :: proc(plot: rl.Rectangle, pos: rl.Vector2) -> int {
 	best, best_distance := -1, f32(SELECTED_RADIUS + 3)
@@ -732,7 +772,7 @@ q_arrow_at :: proc(plot: rl.Rectangle, pos: rl.Vector2) -> (index: int, side: in
 // An arrow that would lie on the scale beside the plot is left out; the other one does the same.
 @(private="file")
 q_arrow_pos :: proc(plot: rl.Rectangle, side: int) -> (centre: rl.Vector2, inside: bool) {
-	centre = node_pos(plot, app.eq.bands[app.selected])
+	centre = node_drawn(plot, app.eq.bands[app.selected])
 	centre.x += Q_ARROW_OFFSET if side == 1 else -Q_ARROW_OFFSET
 	return centre, centre.x > plot.x + 6 && centre.x < plot.x + plot.width - 6
 }
@@ -741,7 +781,7 @@ q_arrow_pos :: proc(plot: rl.Rectangle, side: int) -> (centre: rl.Vector2, insid
 draw_nodes :: proc(plot: rl.Rectangle) {
 	draw :: proc(plot: rl.Rectangle, i: int) {
 		b := app.eq.bands[i]
-		p := node_pos(plot, b)
+		p := node_drawn(plot, b)
 		color := band_color(b)
 		if i == app.selected {
 			rl.DrawCircleV(p, SELECTED_RADIUS + 5, fade(color, 0.28))
@@ -768,7 +808,7 @@ draw_tag :: proc(plot: rl.Rectangle) {
 	if band < 0 || band >= app.eq.count { return } // a right click has just removed it
 	b := app.eq.bands[band]
 	color := band_color(b)
-	p := node_pos(plot, b)
+	p := node_drawn(plot, b)
 	label := fmt.tprintf("%s   %s", format_number(b.freq, .Hertz), format_number(b.gain, .Decibels))
 	H, POINT, GAP :: 24, 5, 6
 	CORNER :: 9 // the point keeps this far from the ends

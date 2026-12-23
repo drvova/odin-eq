@@ -251,20 +251,25 @@ motion_wanted :: proc() -> bool {
 // It can turn around at any point.
 glide :: proc(t: ^f32, open: bool) { approach(t, 1 if open else 0, 0.004) }
 
+// The part of the remaining way that everything in motion covers in this frame.
+glide_share :: proc() -> f32 {
+	SECONDS :: 0.05 // to cover two thirds of the way
+	return 1 - math.exp(-min(rl.GetFrameTime(), 1.0 / 30) / SECONDS)
+}
+
 @(private="file")
 approach :: proc(at: ^f32, goal, near: f32) {
-	SECONDS :: 0.05 // to cover two thirds of the way
-	at^ += (goal - at^) * (1 - math.exp(-min(rl.GetFrameTime(), 1.0 / 30) / SECONDS))
+	at^ += (goal - at^) * glide_share()
 	if ui.still || abs(goal - at^) < near { at^ = goal }
 }
 
 // Follows `goal` for a control that keeps no state of its own. One that was not on screen
 // in the last frame starts at its goal. Asking again in the same frame changes nothing.
-@(private="file")
-ease :: proc(key: Eased_Key, goal: [2]f32, near: f32) -> [2]f32 {
+// With `jump` it is at its goal at once.
+ease :: proc(key: Eased_Key, goal: [2]f32, near: f32, jump := false) -> [2]f32 {
 	e, known := ui.eased[key]
-	if known && e.frame == ui.frame { return e.at }
-	if !known || e.frame != ui.frame - 1 { e.at = goal }
+	if known && e.frame == ui.frame && !jump { return e.at }
+	if !known || jump || e.frame != ui.frame - 1 { e.at = goal }
 	for &v, i in e.at { approach(&v, goal[i], near) }
 	e.frame = ui.frame
 	ui.eased[key] = e
