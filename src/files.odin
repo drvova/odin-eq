@@ -92,10 +92,65 @@ save_preset_as :: proc() {
 }
 
 @(private="file")
-write_preset :: proc(path: string) {
+preset_text :: proc() -> string {
 	// `eq.preamp` is the last manual value; `preamp_db` is what Auto applies now.
 	preamp := app.eq.preamp if app.export_without_headroom else app.preamp_db + exported_ahr_db()
-	content := dsp.preset_format(&app.eq, preamp, context.temp_allocator)
+	return dsp.preset_format(&app.eq, preamp, context.temp_allocator)
+}
+
+// Copies the selected bands, or the whole EQ with its preamp when none are.
+copy_bands :: proc(all := false) {
+	if all || app.selected < 0 {
+		if app.eq == {auto_preamp = app.eq.auto_preamp} { note("There is nothing to copy yet."); return }
+		rl.SetClipboardText(strings.clone_to_cstring(preset_text(), context.temp_allocator))
+		note("Copied the whole EQ as text.")
+		return
+	}
+	part := new(dsp.State, context.temp_allocator)
+	for b, i in app.eq.bands[:app.eq.count] {
+		if app.multi[i] || i == app.selected { dsp.band_add(part, b) }
+	}
+	content := dsp.preset_format(part, 0, context.temp_allocator)
+	content = content[strings.index_byte(content, '\n') + 1:] // the preamp; see paste_bands
+	rl.SetClipboardText(strings.clone_to_cstring(content, context.temp_allocator))
+	note("Copied %d band(s) as text.", part.count)
+}
+
+// Text with a preamp is a whole EQ and replaces this one. Bands alone are added to it.
+paste_bands :: proc() {
+	if app.locked { note("Bands are locked. Click the lock above the list to change them."); return }
+	content := string(rl.GetClipboardText())
+	state, skipped := dsp.preset_parse(content)
+	if state.count == 0 && state.tilt == 0 && state.contrast == 0 {
+		warn("The clipboard has no EQ settings, such as \"Filter 1: ON PK Fc 100 Hz Gain 3 dB Q 1\".")
+		return
+	}
+	commit_history(now = true)
+	whole := strings.contains(strings.to_lower(content, context.temp_allocator), "preamp:")
+	pasted := state.count
+	if whole {
+		app.eq, app.preset = state, 0
+		select_band(-1)
+	} else {
+		first := app.eq.count
+		for b in state.bands[:state.count] {
+			if _, ok := dsp.band_add(&app.eq, b); !ok { break }
+		}
+		pasted = app.eq.count - first
+		select_band(first if pasted > 0 else -1)
+		for i in first ..< app.eq.count { app.multi[i] = true }
+	}
+	skipped += state.count - pasted
+	if skipped > 0 {
+		warn("Pasted %d band(s) and skipped %d other line(s). Check that no filter is missing.", pasted, skipped)
+	} else {
+		note("Pasted %d band(s).", pasted)
+	}
+}
+
+@(private="file")
+write_preset :: proc(path: string) {
+	content := preset_text()
 	if os.write_entire_file(path, content) != nil { warn("%s could not be saved.", filepath.base(path)); return }
 	before := app.preset
 	use_preset(preset_label(path), path, app.eq)

@@ -66,7 +66,7 @@ top_bar :: proc(r: rl.Rectangle) {
 	divider(&x, mid)
 	draw_response_thumbnail({x, mid - 9, 46, 18})
 	x += 50
-	@(static, rodata) preset_actions := []string{"Open preset…", "Save preset", "Save preset as…", "Save as WAV…", "Start over", "Preset folder…"}
+	@(static, rodata) preset_actions := []string{"Open preset…", "Save preset", "Save preset as…", "Copy as text", "Paste text", "Save as WAV…", "Start over", "Preset folder…"}
 	preset_items := make([dynamic]string, context.temp_allocator)
 	append(&preset_items, ..preset_actions)
 	append(&preset_items, ..app.library[:])
@@ -79,9 +79,11 @@ top_bar :: proc(r: rl.Rectangle) {
 	case 0: open_preset()
 	case 1: save_preset()
 	case 2: save_preset_as()
-	case 3: save_precise_wav()
-	case 4: reset_eq()
-	case 5: choose_preset_folder()
+	case 3: copy_bands(all = true)
+	case 4: paste_bands()
+	case 5: save_precise_wav()
+	case 6: reset_eq()
+	case 7: choose_preset_folder()
 	case:    library_load(choice - len(preset_actions))
 	}
 	x += field
@@ -338,16 +340,11 @@ draw_readout :: proc(r: rl.Rectangle, plot: rl.Rectangle) -> (left: f32) {
 	case app.selected >= 0: freq = app.eq.bands[app.selected].freq
 	case: return
 	}
-	side := 1 if app.channel == .Right else 0
-	curve := app.right if side == 1 && app.right != nil else app.measurement
-	if !shown(.Measurement) { curve = nil }
-	before := dsp.curve_at(curve, freq) if curve != nil else 0
-	after := before + result_db(&app.program, side, freq, display_rate())
-	if dsp.impulse_loaded(&app.impulse) { after += dsp.curve_at(app.impulse.curves[side], freq) }
+	before, after := level_at(1 if app.channel == .Right else 0, freq)
 	x := right - 62
 	text({x, r.y, 62, r.height}, format_number(after, .Decibels), theme.accent, .Body, .Right)
 	x -= 18
-	if curve != nil {
+	if app.measurement != nil && shown(.Measurement) {
 		icon({x + 6, r.y + r.height / 2}, .Arrow_Right, theme.muted, 14)
 		x -= 44
 		shown := format_number(before, .Decibels)

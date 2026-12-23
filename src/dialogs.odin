@@ -215,6 +215,7 @@ draw_shortcuts_dialog :: proc(w, h: f32) {
 		{"Shift", "Finer steps"},
 		{"Delete", "Delete the selected bands"},
 		{"Ctrl+A, Esc", "Select all, select none"},
+		{"Ctrl+C, Ctrl+V", "Copy, paste bands as text"},
 		{"Ctrl+Z, Ctrl+Y", "Undo, redo"},
 		{"Ctrl+O, Ctrl+S", "Open, save"},
 		{"Ctrl+Shift+S", "Save as"},

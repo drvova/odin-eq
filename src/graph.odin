@@ -26,6 +26,8 @@ Graph :: struct {
 	base_gains:   [dsp.MAX_BANDS]f64, // at 100 %
 	card_moved:   bool, // the user put the band card somewhere else
 	card_at:      rl.Vector2, // then its place, 0 to 1 across the free space
+	card_corner:  int, // otherwise its place among those card_area tries
+	card_band:    int, // the band that place was chosen for
 	card_grab:    rl.Vector2, // while dragging, the pointer within the card
 	// Drag-select
 	selecting:    bool,
@@ -182,21 +184,62 @@ group_size :: proc() -> (count: int) {
 	return
 }
 
-// Empty without a selection. Moves to the top when the band's node would be covered.
+// Empty without a selection. Finds the place that hides the least each time another band is
+// selected, then stays there unless the band's node would be covered.
 @(private="file")
 card_area :: proc(plot: rl.Rectangle) -> rl.Rectangle {
 	if app.selected < 0 { return {} }
 	H, MARGIN :: 121, 13
 	w: f32 = 268 if group_size() > 1 else 453
-	r := rl.Rectangle{plot.x + (plot.width - w) / 2, plot.y + plot.height - H - MARGIN, w, H}
+	r := rl.Rectangle{width = w, height = H}
 	if app.graph.card_moved {
 		r.x = plot.x + app.graph.card_at.x * (plot.width - w)
 		r.y = plot.y + app.graph.card_at.y * (plot.height - H)
 		return r
 	}
-	node := node_pos(plot, app.eq.bands[app.selected])
-	if rl.CheckCollisionPointRec(node, inset(r, -Q_ARROW_OFFSET - 10, -24)) { r.y = plot.y + MARGIN }
+	place :: proc(plot: rl.Rectangle, corner: int, w: f32) -> rl.Rectangle {
+		@(static, rodata) columns := [3]f32{0.5, 0, 1}
+		return {
+			plot.x + MARGIN + columns[corner / 2] * (plot.width - w - 2 * MARGIN),
+			plot.y + MARGIN if corner % 2 == 1 else plot.y + plot.height - H - MARGIN,
+			w, H,
+		}
+	}
+	covers :: proc(plot, r: rl.Rectangle, band: int) -> bool {
+		return rl.CheckCollisionPointRec(node_pos(plot, app.eq.bands[band]), inset(r, -Q_ARROW_OFFSET - 10, -24))
+	}
+	g := &app.graph
+	r = place(plot, g.card_corner, w)
+	// Never while one of the card's own controls is in use.
+	free := ui.active == {} || g.dragging
+	if g.card_band == app.selected && !(free && covers(plot, r, app.selected)) { return r }
+	g.card_band = app.selected
+
+	POINTS :: 64
+	line: [POINTS]rl.Vector2
+	for &p, i in line {
+		p.x = plot.x + plot.width * f32(i) / (POINTS - 1)
+		_, level := level_at(1 if app.channel == .Right else 0, graph_freq(plot, p.x))
+		p.y = graph_y(plot, level)
+	}
+	least := max(int)
+	for corner in 0 ..< 6 {
+		spot := place(plot, corner, w)
+		hidden := 1000 if covers(plot, spot, app.selected) else 0
+		for p in line { if rl.CheckCollisionPointRec(p, spot) { hidden += 1 } }
+		for i in 0 ..< app.eq.count { if rl.CheckCollisionPointRec(node_pos(plot, app.eq.bands[i]), spot) { hidden += 3 } }
+		if hidden < least { least, g.card_corner, r = hidden, corner, spot }
+	}
 	return r
+}
+
+// The main curve's level on the left (0) or right (1), before and after EQ and convolution.
+level_at :: proc(side: int, freq: f64) -> (before, after: f64) {
+	curve := app.right if side == 1 && app.right != nil else app.measurement
+	if curve != nil && shown(.Measurement) { before = dsp.curve_at(curve, freq) }
+	after = before + result_db(&app.program, side, freq, display_rate())
+	if dsp.impulse_loaded(&app.impulse) { after += dsp.curve_at(app.impulse.curves[side], freq) }
+	return
 }
 
 // The selected band's editor, floating over the plot.

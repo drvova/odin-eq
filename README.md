@@ -44,6 +44,7 @@ meanwhile, EQ leaves it alone until you turn EQ off and on again.
 | Show or hide the other channel | The eye beside L and R, while editing one of them |
 | Move the band card | Drag an empty part of it; the round arrow puts it back |
 | Edit bands by keyboard | Tab picks a band, arrows change frequency and gain, Page Up and Down change Q |
+| Copy, paste bands as text | Ctrl+C, Ctrl+V. Text with a preamp replaces the EQ; bands alone are added to it |
 | All shortcuts | F1 |
 | Bypass | Space |
 | Compare with a reference | **A/B**; choose the reference beside it |

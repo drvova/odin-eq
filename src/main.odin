@@ -286,6 +286,8 @@ shortcuts :: proc() {
 		case rl.IsKeyPressed(.O): open_preset()
 		case rl.IsKeyPressed(.S): if shift { save_preset_as() } else { save_preset() }
 		case rl.IsKeyPressed(.A): select_all()
+		case rl.IsKeyPressed(.C): copy_bands()
+		case rl.IsKeyPressed(.V): paste_bands()
 		}
 		return
 	}
