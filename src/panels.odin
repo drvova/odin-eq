@@ -619,14 +619,13 @@ shape :: proc(x, y: f32) {
 
 	heading(x + 208, y, 109, "RANGE", align = .Center)
 	box := rl.Rectangle{x + 208, y + 49, 109, 39}
-	rounded(box, theme.well, FRAME_RADIUS)
 	@(static, rodata) tips := [dsp.Tilt_Range]string{.Full = "Tilt the full range", .Broad = "Tilt a broad range", .Mid = "Tilt the midrange"}
+	cells := even_cells(box, len(dsp.Tilt_Range))
+	pressed, over := switch_cells({"tilt-range", 0}, box, cells, int(app.eq.tilt_range), theme.well, theme.accent)
+	if pressed >= 0 { app.eq.tilt_range = dsp.Tilt_Range(pressed) }
+	if over >= 0 { tooltip(tips[dsp.Tilt_Range(over)]) }
 	for range, i in dsp.Tilt_Range {
-		cell := rl.Rectangle{box.x + f32(i) * box.width / 3, box.y, box.width / 3, box.height}
-		on := app.eq.tilt_range == range
-		pressed, over := segment({"tilt-range", i}, cell, on, theme.accent, FRAME_RADIUS)
-		if pressed { app.eq.tilt_range = range }
-		if over { tooltip(tips[range]) }
+		cell, on := cells[i], app.eq.tilt_range == range
 		// Outside its span the tilt levels off.
 		reaches := [dsp.Tilt_Range]f32{.Full = 1, .Broad = 0.65, .Mid = 0.35}
 		reach := reaches[range]

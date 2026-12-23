@@ -261,23 +261,27 @@ band_card :: proc(r: rl.Rectangle, i: int) {
 	}
 
 	types := rl.Rectangle{r.x + 13, r.y + 45, 123, 32}
-	rounded(types, theme.well, FRAME_RADIUS)
-	for type, j in ([3]dsp.Filter_Type{.Low_Shelf, .Peak, .High_Shelf}) {
-		cell := rl.Rectangle{types.x + f32(j) * 41, types.y, 41, types.height}
-		on := b.type == type
-		if pressed, _ := segment({"card-type", j}, cell, on, color, FRAME_RADIUS); pressed { b.type = type }
+	@(static, rodata) kinds := [3]dsp.Filter_Type{.Low_Shelf, .Peak, .High_Shelf}
+	chosen := 0
+	for type, j in kinds { if b.type == type { chosen = j } }
+	cells := even_cells(types, len(kinds))
+	if pressed, _ := switch_cells({"card-type", 0}, types, cells, chosen, theme.well, color); pressed >= 0 { b.type = kinds[pressed] }
+	for type, j in kinds {
+		cell, on := cells[j], b.type == type
 		shape := inset(cell, 11.5, 8)
 		if type == .Peak { shape.y += 5 }
 		draw_filter_shape(shape, type, 10 if type == .Peak else 5, 1.2, color if on else theme.muted, 1.8)
 	}
 	@(static, rodata) channels := [5]dsp.Channel{.Both, .Left, .Right, .Mid, .Side}
 	@(static, rodata) names := [5]string{"", "L", "R", "M", "S"}
+	for channel, j in channels { if b.channel == channel { chosen = j } }
+	row := rl.Rectangle{r.x + 13, r.y + 84, 123, 25}
+	cells = even_cells(row, len(channels))
+	pressed, hot := switch_cells({"card-channel", 0}, row, cells, chosen, theme.card, color)
+	if pressed >= 0 { b.channel = channels[pressed] }
 	for channel, j in channels {
-		cell := rl.Rectangle{r.x + 13 + f32(j) * 24.6, r.y + 84, 24.6, 25}
-		on := b.channel == channel
-		pressed, hot := segment({"card-channel", j}, cell, on, color)
-		if pressed { b.channel = channel }
-		tint := color if on else (theme.text if hot else theme.muted)
+		cell := cells[j]
+		tint := color if b.channel == channel else (theme.text if hot == j else theme.muted)
 		if channel == .Both { icon({cell.x + cell.width / 2, cell.y + cell.height / 2}, .Link, tint, 14) } else { text(cell, names[j], tint, .Label, .Center) }
 	}
 	rule(r.x + 149, r.y + 12, r.y + 109)

@@ -426,32 +426,59 @@ checkbox :: proc(id: Id, r: rl.Rectangle, value: ^bool, label, tip: string) -> b
 
 FRAME_RADIUS :: 8
 
-// Cells fill their frame and share its radius, so a highlight reaches the border and follows
-// its curve at both ends.
-segment :: proc(id: Id, cell: rl.Rectangle, on: bool, tint: rl.Color, radius: f32 = 6) -> (pressed, hot: bool) {
-	hot = hovered(cell) || ui.active == id
-	pressed = clicked(id, cell)
-	if on { rounded(cell, fade(tint, 0.24 if hot else 0.16), radius) } else { highlight(id, cell, radius) }
+// The back and highlights of a switch whose cells fill the frame `r`; the caller draws the
+// contents. Every highlight is rounded. The one under the pointer continues behind the
+// selected cell beside it, so that no gap shows between their corners.
+// Returns the cells pressed and under the pointer, or -1.
+switch_cells :: proc(id: Id, r: rl.Rectangle, cells: []rl.Rectangle, selected: int, back, tint: rl.Color) -> (pressed, hot: int) {
+	pressed, hot = -1, -1
+	rounded(r, back, FRAME_RADIUS)
+	for cell, i in cells {
+		cell_id := Id{id.name, id.index * 10 + i}
+		if hovered(cell) || ui.active == cell_id { hot = i }
+		if clicked(cell_id, cell) { pressed = i }
+	}
+	if hot >= 0 && hot != selected {
+		area := cells[hot]
+		if hot == selected - 1 { area.width += 2 * FRAME_RADIUS }
+		if hot == selected + 1 { area.x -= 2 * FRAME_RADIUS; area.width += 2 * FRAME_RADIUS }
+		rounded(area, fade(theme.muted, 0.22 if ui.active != {} else 0.12), FRAME_RADIUS)
+	}
+	if selected >= 0 && selected < len(cells) {
+		// Opaque, to hide what continues behind it.
+		rounded(cells[selected], rl.ColorAlphaBlend(back, fade(tint, 0.24 if hot == selected else 0.16), rl.WHITE), FRAME_RADIUS)
+	}
 	return
+}
+
+// Splits a frame into `count` equal cells.
+even_cells :: proc(r: rl.Rectangle, count: int) -> []rl.Rectangle {
+	cells := make([]rl.Rectangle, count, context.temp_allocator)
+	width := r.width / f32(count)
+	for &cell, i in cells { cell = {r.x + f32(i) * width, r.y, width, r.height} }
+	return cells
 }
 
 segmented :: proc(id: Id, r: rl.Rectangle, selected: ^int, labels: []string, tint := rl.Color{}, enabled := true) -> (changed: bool) {
 	color := tint if (tint != {}) else theme.accent
-	rounded(r, theme.well, FRAME_RADIUS)
 	total: f32
 	for label in labels { total += text_width(label) }
 	pad := (r.width - total) / f32(len(labels))
+	cells := make([]rl.Rectangle, len(labels), context.temp_allocator)
 	left, end := r.x, r.x
 	for label, i in labels {
 		end += text_width(label) + pad
 		right := r.x + r.width if i == len(labels) - 1 else snap(end)
-		cell := rl.Rectangle{left, r.y, right - left, r.height}
+		cells[i] = {left, r.y, right - left, r.height}
 		left = right
-		on := i == selected^
-		if !enabled { text(cell, label, fade(theme.faint, 0.6), .Body, .Center); continue }
-		pressed, hot := segment({id.name, id.index * 10 + i}, cell, on, color, FRAME_RADIUS)
-		if pressed && !on { selected^ = i; changed = true }
-		text(cell, label, color if on else (theme.text if hot else theme.muted), .Body, .Center)
+	}
+	if enabled {
+		pressed, hot := switch_cells(id, r, cells, selected^, theme.well, color)
+		if pressed >= 0 && pressed != selected^ { selected^ = pressed; changed = true }
+		for label, i in labels { text(cells[i], label, color if i == selected^ else (theme.text if i == hot else theme.muted), .Body, .Center) }
+	} else {
+		rounded(r, theme.well, FRAME_RADIUS)
+		for label, i in labels { text(cells[i], label, fade(theme.faint, 0.6), .Body, .Center) }
 	}
 	outline(r, theme.border, FRAME_RADIUS) // over the highlight's edge
 	return
