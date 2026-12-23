@@ -212,7 +212,7 @@ graph_header :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 
 	// View controls, right-aligned with the plot.
 	right := plot.x + plot.width + 8
-	lit_key({right - 28, mid - 14, 28, 28}, !app.list_hidden)
+	lit_key({"list", 0}, {right - 28, mid - 14, 28, 28}, !app.list_hidden)
 	if icon_button({"list", 0}, {right - 28, mid - 14, 28, 28}, .List, "Show or hide the band list", theme.muted if app.list_hidden else theme.accent) {
 		app.list_hidden = !app.list_hidden
 	}
@@ -227,13 +227,13 @@ graph_header :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 		app.graph.range_db = ranges[choice]
 	}
 	right -= 36
-	lit_key({right, mid - 14, 28, 28}, app.graph.all_curves)
+	lit_key({"all-curves", 0}, {right, mid - 14, 28, 28}, app.graph.all_curves)
 	if icon_button({"all-curves", 0}, {right, mid - 14, 28, 28}, .Curves, "Show each band's curve", theme.accent if app.graph.all_curves else theme.muted) {
 		app.graph.all_curves = !app.graph.all_curves
 	}
 	right -= 34
 	bars := rl.Rectangle{right, mid - 14, 28, 28}
-	lit_key(bars, app.spectrum)
+	lit_key({"spectrum", 0}, bars, app.spectrum)
 	if highlight({"spectrum", 0}, bars) { tooltip("Show the spectrum of what is playing") }
 	if clicked({"spectrum", 0}, bars) { app.spectrum = !app.spectrum }
 	for height, i in ([4]f32{6, 13, 9, 15}) {
@@ -395,7 +395,7 @@ band_list :: proc(r: rl.Rectangle) {
 	}
 
 	lock := rl.Rectangle{sort.x - 30, add.y + 1, 28, 28}
-	lit_key(lock, app.locked)
+	lit_key({"lock", 0}, lock, app.locked)
 	if highlight({"lock", 0}, lock) { tooltip("Unlock the bands" if app.locked else "Lock the bands against changes by mouse") }
 	if clicked({"lock", 0}, lock) { app.locked = !app.locked }
 	tint := theme.accent if app.locked else theme.muted
@@ -661,9 +661,14 @@ compare :: proc(x, y, menu_width: f32) {
 		c.enabled = true
 	}
 	// A plain key until a comparison lights it.
-	ink := theme.accent_ink if c.enabled else theme.text
-	if c.enabled { glow(r, 8, theme.accent_fill) }
-	if c.enabled { lamp_key(r, 8, ui.active == Id{"compare", 0}) } else { key(r, theme.field, 8, ui.active == Id{"compare", 0}) }
+	lamp_on, down := lit_up({"compare", 0}, c.enabled), ui.active == Id{"compare", 0}
+	ink := theme.accent_ink if lamp_on > 0.4 else theme.text // a blend would vanish against the half-lit key
+	if lamp_on < 1 { key(r, theme.field, 8, down) }
+	if lamp_on > 0 {
+		emerge(lamp_on)
+		glow(r, 8, theme.accent_fill)
+		lamp_key(r, 8, down)
+	}
 	tint_fill({"compare", 0}, r, 8)
 	for side in ([2]f32{-1, 1}) {
 		points: [25]rl.Vector2
@@ -738,7 +743,7 @@ levels :: proc(x, y, slider: f32) {
 monitor_buttons :: proc(x, y: f32) {
 	circle :: proc(id: Id, centre: rl.Vector2, on: bool, tip: string) -> (pressed: bool, ink: rl.Color) {
 		pressed = round_button(id, centre, 18, on, theme.tone, tip)
-		return pressed, theme.tone if on else theme.muted
+		return pressed, rl.ColorLerp(theme.muted, theme.tone, lit_up(id, on))
 	}
 	centre := rl.Vector2{x + 35, y + 37}
 	pressed, ink := circle({"tone-open", 0}, centre, app.tone_open, "Find peaks and dips with a tone (T)")
@@ -754,8 +759,9 @@ monitor_buttons :: proc(x, y: f32) {
 		pressed := button(id, r, "", on, tint)
 		width := text_width(label) + 20
 		left := r.x + (r.width - width) / 2
-		color := tint if on else theme.text
-		if id.name == "mute" { lamp({left + 5, r.y + r.height / 2}, tint if on else theme.faint, on) }
+		t := lit_up(id, on)
+		color := rl.ColorLerp(theme.text, tint, t)
+		if id.name == "mute" { lamp({left + 5, r.y + r.height / 2}, rl.ColorLerp(theme.faint, tint, t), on) }
 		else { icon({left + 5, r.y + r.height / 2}, .Power, color, 13) }
 		text({left + 20, r.y, width, r.height}, label, color)
 		return pressed
