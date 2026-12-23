@@ -1,5 +1,6 @@
 package main
 
+import "core:fmt"
 import "audio"
 
 // Three outputs to switch between. Each remembers its device and everything that is set up
@@ -68,6 +69,17 @@ switch_output :: proc(index: int) {
 	note("Output %s: %s", OUTPUT_NAMES[index], app.output if app.output != "" else "no device chosen")
 	if missing_device() == "" { check_upsampling() } // the capture may have changed since
 	if restart { start_audio() }
+}
+
+// Every output with its device, for lists.
+output_labels :: proc() -> []string {
+	labels := make([]string, OUTPUTS, context.temp_allocator)
+	for name, i in OUTPUT_NAMES {
+		state, _ := output_state(i)
+		device := state.output if state.output != "" else "no device chosen"
+		labels[i] = fmt.tprintf("%s: %s", name, device if state.used else "not set up yet")
+	}
+	return labels
 }
 
 // Plays to this device: with the output that was set up for it if there is one, else with the present one.

@@ -700,7 +700,7 @@ session_load :: proc() -> (resume: bool) {
 	}
 	plugins_restore(session.plugins)
 	app_presets_restore(session.app_presets)
-	app.phone.on = session.phone.on
+	app.phone.on, app.phone.secure = session.phone.on, session.phone.secure
 	set_string(&app.phone.key, session.phone.key)
 	for s in session.midi {
 		if action, known := reflect.enum_from_name(Action, s.action); known && (s.kind == .Note || s.kind == .Controller) { app.midi[action] = {s.kind, s.channel, s.number} }

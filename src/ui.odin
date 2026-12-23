@@ -122,8 +122,8 @@ FONT_PX := [Font_Size]f32{.Unit = 13, .Small = 15, .Label = 14.5, .Body = 17.5, 
 @(private="file", rodata)
 TRACKING := [Font_Size]f32{.Unit = -0.2, .Small = -0.4, .Label = -0.2, .Body = -0.5, .Title = -0.5, .Logo = -0.8}
 
-@(private="file") FONT_MEDIUM   := #load("assets/InstrumentSans-Medium.ttf")
-@(private="file") FONT_SEMIBOLD := #load("assets/InstrumentSans-SemiBold.ttf")
+FONT_MEDIUM   := #load("assets/InstrumentSans-Medium.ttf")
+FONT_SEMIBOLD := #load("assets/InstrumentSans-SemiBold.ttf")
 @(private="file") FONT_ICONS    := #load("assets/Lucide-subset.ttf")
 
 // Codepoints in the Lucide icon font.

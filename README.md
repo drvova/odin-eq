@@ -251,12 +251,17 @@ loading, EQ starts with all plugins off the next time.
 <img src="docs/images/plugins.png" alt="Two plugins before the EQ" width="520">
 
 **Phone remote**: turn it on under Settings > Phone, then scan the code with a phone on the same
-network. It shows the volume, outputs, presets, switches, sleep timer and loudness; there is nothing to install. The code
-holds a key, and *New code* shuts out every phone that has the old one. The connection is not
-encrypted, so use it on your own network only.
+network. The page looks like EQ and follows its light or dark theme: volume, output, preset and switches first, then the
+listening mode, sleep timer and loudness under *More*. There is nothing to install. The code
+holds a key, and *New code* shuts out every phone that has the old one. Without
+HTTPS the connection is not encrypted, so use it on your own network only.
+
+**If Safari does not open the page**, turn on *Use HTTPS* on the same page and scan the code again. EQ makes the
+certificate itself, so Safari warns once: tap *Show Details*, then *visit this website*. If the page then says that
+the code is not valid, scan it once more. The key of the certificate stays in the Windows key store of your account.
 
 <img src="docs/images/phone-remote.png" alt="The code for the phone" width="450">
-<img src="docs/images/phone-page.png" alt="The page on the phone" width="200">
+<img src="docs/images/phone-page.png" alt="The page on the phone" width="260">
 
 **Delay** in the settings holds the left or right speaker back when one stands closer.
 

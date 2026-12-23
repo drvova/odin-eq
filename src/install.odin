@@ -7,6 +7,8 @@ import "core:strings"
 import "core:time"
 import win "core:sys/windows"
 
+import "remote"
+
 // Puts EQ on this computer for the current user and takes it off again. No administrator
 // rights are needed. The windows for it are in wizard.odin.
 //
@@ -188,7 +190,9 @@ remove_shortcuts :: proc() -> string {
 @(private="file")
 recycle_settings :: proc() -> string {
 	folder := join(known_folder(win.FOLDERID_RoamingAppData), "OdinEQ")
-	if !install.drop_settings || !os.exists(folder) { return "" }
+	if !install.drop_settings { return "" }
+	remote.key_delete(PHONE_KEY)
+	if !os.exists(folder) { return "" }
 	paths := win.utf8_to_utf16(strings.concatenate({folder, "\x00\x00"}, context.temp_allocator), context.temp_allocator) // a list, which ends with an empty path
 	operation := win.SHFILEOPSTRUCTW{wFunc = win.FO_DELETE, pFrom = cstring16(raw_data(paths)), fFlags = win.FOF_ALLOWUNDO | win.FOF_NO_UI}
 	if win.SHFileOperationW(&operation) != 0 || os.exists(folder) { return "Your settings could not be moved to the Recycle Bin." }

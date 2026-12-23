@@ -930,15 +930,9 @@ listen_row :: proc(area: rl.Rectangle) {
 // The three outputs by name, because letters alone say nothing.
 @(private="file")
 output_menu :: proc(r: rl.Rectangle) {
-	items := make([]string, OUTPUTS, context.temp_allocator) // the menu is drawn later
-	for name, i in OUTPUT_NAMES {
-		state, _ := output_state(i)
-		device := state.output if state.output != "" else "no device chosen"
-		items[i] = fmt.tprintf("%s:  %s", name, device if state.used else "not set up yet")
-	}
 	id := Id{"output-menu", 0}
 	explain(r, "Three setups to switch between, such as headphones and speakers. Each remembers its device, volume and EQ (F2, F3, F4)")
-	choice, _, hot := menu(id, r, items, selected = app.slot)
+	choice, _, hot := menu(id, r, output_labels(), selected = app.slot)
 	sunken(r, 7, warmth(id, hot))
 	icon({r.x + 15, r.y + r.height / 2}, .Speaker, theme.muted)
 	text({r.x + 29, r.y, r.width - 50, r.height}, fmt.tprintf("Output %s", OUTPUT_NAMES[app.slot]))

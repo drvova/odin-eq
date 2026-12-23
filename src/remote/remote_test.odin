@@ -110,3 +110,20 @@ qr_takes_what_fits :: proc(t: ^testing.T) {
 	_, ok = qr_encode(string(long[:QR_TEXT]))
 	testing.expect(t, ok)
 }
+
+@(test)
+a_certificate_belongs_to_one_address_and_key :: proc(t: ^testing.T) {
+	KEY :: "OdinEQ.Test"
+	defer key_delete(KEY)
+	der, ok := certificate_make(KEY, {192, 168, 1, 20})
+	defer delete(der)
+	testing.expect(t, ok)
+	testing.expect(t, certificate_fits(der, {192, 168, 1, 20}) && !certificate_fits(der, {192, 168, 1, 21}) && !certificate_fits(der[:len(der) / 2], {192, 168, 1, 20}))
+	server: Tls_Server
+	server, ok = tls_open(der, KEY)
+	testing.expect(t, ok)
+	tls_close(&server)
+	key_delete(KEY)
+	_, ok = tls_open(der, KEY)
+	testing.expect(t, !ok)
+}

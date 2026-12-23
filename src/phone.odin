@@ -4,6 +4,7 @@ import "core:crypto"
 import "core:encoding/json"
 import "core:fmt"
 import "core:net"
+import "core:os"
 import "core:slice"
 import "core:strings"
 import win "core:sys/windows"
@@ -17,9 +18,12 @@ import "remote"
 // sockets never block, and Windows announces them to the window as it does for OSC.
 
 Phone :: struct {
-	on:  bool,
-	key: string, // owned; "" until first turned on
+	on:     bool,
+	secure: bool, // over HTTPS, for browsers that refuse anything else
+	key:    string, // owned; "" until first turned on
 }
+
+PHONE_KEY :: "OdinEQ.Phone" // of the certificate, in the key store of Windows
 
 @(private="file") PHONE_PORT :: 9001
 @(private="file") PAGE := #load("assets/remote.html", string)
@@ -28,8 +32,10 @@ Phone :: struct {
 Visitor :: struct {
 	socket: net.TCP_Socket,
 	until:  f64, // when to give up on it
-	size:   int,
-	data:   [4096]byte,
+	raw:    [8192]byte, // as received
+	unread: int, // bytes of `raw` whose record is not complete yet
+	data:   [dynamic]byte, // the request
+	tls:    Maybe(remote.Tls), // nil without HTTPS
 }
 
 @(private="file")
@@ -38,6 +44,8 @@ phone: struct {
 	tried:      bool, // since it was turned on
 	visitors:   [dynamic]^Visitor,
 	address:    string, // owned; "" without a network
+	server:     remote.Tls_Server,
+	certified:  string, // owned; the address that `server` was opened or tried for
 	next_check: f64,
 	library_until: f64, // read the preset folder again after this
 	seen_until: f64, // a phone with the right key asked recently
@@ -48,10 +56,11 @@ phone_update :: proc() {
 	if app.phone.key == "" { new_key() }
 	if !phone.tried { phone_open() }
 	if phone.socket == 0 { return }
-	if app.dialog == .Phone && rl.GetTime() > phone.next_check {
+	if (app.dialog == .Phone || (app.phone.secure && phone.address == "")) && rl.GetTime() > phone.next_check {
 		phone.next_check = rl.GetTime() + 3
 		find_address()
 	}
+	if app.phone.secure && phone.address != "" && phone.address != phone.certified { certify() }
 	LIMIT :: 24 // browsers open some connections in advance
 	for len(phone.visitors) < LIMIT {
 		client, _, err := net.accept_tcp(phone.socket)
@@ -64,17 +73,51 @@ phone_update :: proc() {
 	if rl.IsMouseButtonDown(.LEFT) { return } // after the drag, as with hot keys
 	#reverse for visitor, i in phone.visitors {
 		if serve(visitor) && rl.GetTime() < visitor.until { continue }
-		net.close(visitor.socket)
-		free(visitor)
+		forget(visitor)
 		unordered_remove(&phone.visitors, i)
 	}
 }
 
 phone_close :: proc() {
-	for visitor in phone.visitors { net.close(visitor.socket); free(visitor) }
+	for visitor in phone.visitors { forget(visitor) }
 	clear(&phone.visitors)
 	if phone.socket != 0 { net.close(phone.socket) }
 	phone.socket, phone.tried, phone.seen_until = 0, false, 0
+	remote.tls_close(&phone.server)
+	set_string(&phone.certified, "")
+}
+
+@(private="file")
+forget :: proc(v: ^Visitor) {
+	if tls, ok := &v.tls.?; ok { remote.tls_free(tls) }
+	net.close(v.socket)
+	delete(v.data)
+	free(v)
+}
+
+// Opens the certificate for the present address. It is kept in a file, because a phone that has
+// accepted one asks again about every other.
+@(private="file")
+certify :: proc() {
+	for visitor in phone.visitors { forget(visitor) }
+	clear(&phone.visitors)
+	remote.tls_close(&phone.server)
+	set_string(&phone.certified, phone.address)
+	address, is_ip4 := net.parse_ip4_address(phone.address)
+	path, found := session_path("phone.cer")
+	if is_ip4 && found {
+		if der, err := os.read_entire_file(path, context.temp_allocator); err == nil && remote.certificate_fits(der, address) {
+			if server, ok := remote.tls_open(der, PHONE_KEY); ok { phone.server = server; return }
+		}
+		if der, made := remote.certificate_make(PHONE_KEY, address, context.temp_allocator); made {
+			if server, ok := remote.tls_open(der, PHONE_KEY); ok {
+				phone.server = server
+				if !replace_file(path, der) { warn("The certificate for phones could not be saved. They will ask about it again.") }
+				return
+			}
+		}
+	}
+	warn("HTTPS for phones could not be started.")
 }
 
 @(private="file") FD_READ   :: 1
@@ -124,17 +167,40 @@ find_address :: proc() {
 // False once the visitor is done with.
 @(private="file")
 serve :: proc(v: ^Visitor) -> (waiting: bool) {
-	size, err := net.recv_tcp(v.socket, v.data[v.size:])
+	LONGEST :: 4096 // request
+	size, err := net.recv_tcp(v.socket, v.raw[v.unread:])
 	if err == .Would_Block { return true }
 	if err != nil || size == 0 { return false }
-	v.size += size
-	request, status := remote.http_parse(v.data[:v.size])
+	arrived := v.raw[:v.unread + size]
+	if v.tls == nil && len(v.data) == 0 && arrived[0] == remote.TLS_HELLO {
+		if !app.phone.secure || phone.server.certificate == nil {
+			refusal := remote.TLS_REFUSAL
+			net.send_tcp(v.socket, refusal[:])
+			return false
+		}
+		v.tls = remote.Tls{}
+	}
+	if tls, ok := &v.tls.?; ok {
+		reply := make([dynamic]byte, context.temp_allocator)
+		v.unread, ok = remote.tls_receive(&phone.server, tls, arrived, &v.data, &reply)
+		if len(reply) > 0 { net.send_tcp(v.socket, reply[:]) }
+		if !ok || v.unread == len(v.raw) { return false }
+	} else {
+		append(&v.data, ..arrived)
+	}
+	request, status := remote.http_parse(v.data[:])
 	switch status {
-	case .Incomplete: return v.size < len(v.data)
+	case .Incomplete: return len(v.data) < LONGEST
 	case .Bad:        answer(v, "400 Bad Request", "text/plain", ""); return false
 	case .Ok:
 	}
-	if request.method == "GET" && request.path == "/" { answer(v, "200 OK", "text/html; charset=utf-8", PAGE); return false }
+	if request.method == "GET" {
+		switch request.path {
+		case "/":             answer(v, "200 OK", "text/html; charset=utf-8", PAGE); return false
+		case "/medium.ttf":   answer(v, "200 OK", "font/ttf", string(FONT_MEDIUM)); return false
+		case "/semibold.ttf": answer(v, "200 OK", "font/ttf", string(FONT_SEMIBOLD)); return false
+		}
+	}
 	asks, acts := request.method == "GET" && request.path == "/state", request.method == "POST" && request.path == "/do"
 	switch {
 	case !asks && !acts: answer(v, "404 Not Found", "text/plain", ""); return false
@@ -150,8 +216,14 @@ serve :: proc(v: ^Visitor) -> (waiting: bool) {
 answer :: proc(v: ^Visitor, status, type, body: string) {
 	// The page may load nothing from elsewhere, and no other site may show or read it.
 	head := fmt.tprintf("HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n" +
-		"Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'\r\n\r\n", status, type, len(body))
-	net.send_tcp(v.socket, transmute([]byte)strings.concatenate({head, body}, context.temp_allocator)) // fits the buffer of a new socket
+		"Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'\r\n\r\n", status, type, len(body))
+	message := transmute([]byte)strings.concatenate({head, body}, context.temp_allocator)
+	if tls, ok := &v.tls.?; ok {
+		sealed := make([dynamic]byte, context.temp_allocator)
+		if !remote.tls_seal(tls, message, &sealed) { return }
+		message = sealed[:]
+	}
+	net.send_tcp(v.socket, message) // fits the buffer of a new socket
 }
 
 @(private="file")
@@ -202,8 +274,9 @@ phone_state :: proc() -> string {
 		keys:                           [3]f64,
 		mute, dim, night, bypass, compare, running: bool,
 		listen, output, sleep:          int, // `sleep` in minutes, 0 when off
-		device, preset:                 string,
-		presets:                        []string,
+		light:                          bool,
+		preset:                         string,
+		presets, outputs:               []string,
 		short, integrated, range, peak: Maybe(f64),
 	}
 	if rl.GetTime() > phone.library_until { library_refresh(); phone.library_until = rl.GetTime() + 5 }
@@ -212,7 +285,7 @@ phone_state :: proc() -> string {
 		volume = app.volume_db, level = f64(app.meter_out), keys = app.volume_keys,
 		mute = app.monitor.mute, dim = app.monitor.dim, night = app.monitor.night, bypass = app.bypass, running = audio_wanted(),
 		compare = app.compare.enabled && app.compare.listen_b,
-		listen = int(app.monitor.listen), output = app.slot, sleep = sleep_minutes(), device = app.output,
+		listen = int(app.monitor.listen), output = app.slot, sleep = sleep_minutes(), light = app.light, outputs = output_labels(),
 		preset = app.presets[app.preset].name, presets = phone_presets(),
 		short = known(now.short), integrated = known(now.integrated), range = known(now.range), peak = known(now.peak),
 	}, allocator = context.temp_allocator)
@@ -221,10 +294,13 @@ phone_state :: proc() -> string {
 
 draw_phone_dialog :: proc(w, h: f32) {
 	CODE :: 200
-	r := dialog_frame("Phone remote", w, h, 520, 41 + 58 + CODE + 24 + 60)
+	r := dialog_frame("Phone remote", w, h, 520, 41 + 96 + CODE + 24 + 60)
 	x, y := r.x + 20, r.y + 53
 	explain({x, y, r.width - 40, 30}, "Serves a page with the volume, outputs and switches to phones on your network")
 	toggle({"phone-on", 0}, {x, y, r.width - 40, 30}, &app.phone.on, "Allow phones on this network")
+	y += 38
+	explain({x, y, r.width - 40, 30}, "For iPhones on which Safari opens only HTTPS pages. It also encrypts the connection")
+	if toggle({"phone-secure", 0}, {x, y, r.width - 40, 30}, &app.phone.secure, "Use HTTPS, if Safari does not open the page") { phone_close() }
 	y += 46
 	code := rl.Rectangle{snap(x), snap(y), CODE, CODE}
 	left, width := x + CODE + 22, r.width - CODE - 62
@@ -233,6 +309,7 @@ draw_phone_dialog :: proc(w, h: f32) {
 		switch {
 		case phone.socket == 0:   message = "Another app uses its port. Close that app, then turn this off and on."
 		case phone.address == "": message = "This PC is not connected to a network."
+		case app.phone.secure && phone.server.certificate == nil: message = "HTTPS could not be started. Turn it off and on again."
 		case:                     message = ""
 		}
 	}
@@ -240,10 +317,12 @@ draw_phone_dialog :: proc(w, h: f32) {
 		sunken(code, 10)
 		text_wrapped({left, y, width, 22}, message, theme.muted)
 	} else {
-		url := fmt.tprintf("http://%s:%d/#%s", phone.address, PHONE_PORT, app.phone.key)
+		url := fmt.tprintf("%s://%s:%d/#%s", "https" if app.phone.secure else "http", phone.address, PHONE_PORT, app.phone.key)
 		draw_code(code, url)
 		text_wrapped({left, y, width, 22}, "Scan this with the camera of a phone on the same network.")
-		text_wrapped({left, y + 54, width, 19}, "If Windows asks, allow EQ on private networks. Anyone with this code can control EQ.", theme.muted, .Small)
+		hint := "If Windows asks, allow EQ on private networks. Anyone with this code can control EQ."
+		if app.phone.secure { hint = "Safari warns once, as EQ made the certificate itself. Tap Show Details, then visit this website." }
+		text_wrapped({left, y + 54, width, 19}, hint, theme.muted, .Small)
 		seen := rl.GetTime() < phone.seen_until
 		lamp({left + 5, y + 143}, theme.good if seen else theme.faint, seen)
 		text({left + 18, y + 132, width - 18, 22}, "A phone is connected" if seen else "No phone is connected", theme.text if seen else theme.muted, .Small)

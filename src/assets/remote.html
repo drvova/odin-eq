@@ -3,55 +3,95 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#111213">
 <title>Odin EQ</title>
 <style>
-:root { --bg:#111214; --card:#26272b; --edge:#3b3c42; --well:#0c0d0f; --text:#ececef; --muted:#a3a4ab; --on:#5fd3a7; --on-bg:#1f4a3d; --warn:#ffd36e; --warn-bg:#4d421f; --bad:#ff7d73; --bad-bg:#552826; }
-@media (prefers-color-scheme: light) { :root { --bg:#dfe2e6; --card:#f6f7f9; --edge:#c3c8cf; --well:#d3d7dc; --text:#1c1f24; --muted:#58606b; --on:#0b664b; --on-bg:#c9e5da; --warn:#775500; --warn-bg:#f0e2b6; --bad:#a62a22; --bad-bg:#f3d2cf; } }
+@font-face { font-family:Instrument; font-weight:500; src:url(/medium.ttf); font-display:swap; }
+@font-face { font-family:Instrument; font-weight:600; src:url(/semibold.ttf); font-display:swap; }
+/* The colours of the themes in ui.odin. -top and -low are the ends of a raised face, which is lit from above. */
+:root { color-scheme:dark; --bar:#111213; --bg:#0e0f10; --spot:#2b2d31; --well:#0d0e0f; --dock-top:#3b3c3f; --dock-low:#29292c; --key-top:#535559; --key-low:#37393c; --cap-top:#75787d; --cap-low:#484b4f;
+	--line:#4a4d52; --rim:#ffffff2e; --rim-low:#0000005a; --seam:#000000a0; --drop:#00000073; --shine:#ffffff14; --head:#00000038;
+	--text:#eceef0; --muted:#b8bbc0; --faint:#868a90; --accent:#6ee7c0; --accent-on:#26463d; --gold:#ffe996; --result:#ffdb83; --good:#62d6ae; --warn:#f0cc5c; --warn-on:#483f23; --danger:#ff766e; --danger-on:#4c2928; }
+:root.light { color-scheme:light; --bar:#dadde0; --bg:#f6f7f7; --spot:#fff; --well:#f7f9fa; --dock-top:#f4f6f6; --dock-low:#e4e6e8; --key-top:#fff; --key-low:#edeeef; --cap-top:#fff; --cap-low:#e2e4e6;
+	--line:#c5cbd2; --rim:#7884924a; --rim-low:#5a667496; --seam:#00000029; --drop:#0000001f; --shine:#ffffffe0; --head:#0000000d;
+	--text:#212932; --muted:#53606e; --faint:#727d87; --accent:#106852; --accent-on:#e0eae9; --gold:#876117; --result:#86550a; --good:#1e8664; --warn:#7d5f12; --warn-on:#edece4; --danger:#ba3030; --danger-on:#f1e5e6; }
 * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-body { margin:0; background:var(--bg); color:var(--text); font:500 16px/1.3 system-ui,sans-serif; -webkit-user-select:none; user-select:none; }
-main { max-width:460px; margin:auto; padding:max(16px,env(safe-area-inset-top)) 16px max(20px,env(safe-area-inset-bottom)); display:grid; gap:12px; }
-header { display:flex; justify-content:space-between; align-items:center; gap:12px; min-height:44px; }
-h1 { font-size:20px; margin:0; }
-#device { color:var(--muted); font-size:14px; overflow-wrap:anywhere; }
-section { background:var(--card); border:1px solid var(--edge); border-radius:14px; padding:14px; display:grid; gap:12px; }
-.row { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:8px; }
-button { font:inherit; color:var(--text); min-height:52px; padding:6px 4px; border:1px solid var(--edge); border-radius:10px; background:var(--bg); touch-action:manipulation; }
-select { font:inherit; color:var(--text); width:100%; min-height:52px; padding:6px 12px; border:1px solid var(--edge); border-radius:10px; background:var(--bg); }
-button:active { filter:brightness(1.25); }
-button:focus-visible, #fader:focus-visible, select:focus-visible { outline:3px solid var(--on); outline-offset:2px; }
-button[aria-pressed=true] { color:var(--on); background:var(--on-bg); border-color:var(--on); }
-button.warn[aria-pressed=true] { color:var(--warn); background:var(--warn-bg); border-color:var(--warn); }
-button.bad[aria-pressed=true] { color:var(--bad); background:var(--bad-bg); border-color:var(--bad); }
-#db { font-size:44px; font-weight:600; text-align:center; font-variant-numeric:tabular-nums; }
-#fader { position:relative; height:64px; border-radius:12px; background:var(--well); border:1px solid var(--edge); overflow:hidden; touch-action:none; cursor:ew-resize; }
-#fill { position:absolute; inset:0 auto 0 0; background:var(--on-bg); border-right:4px solid var(--on); }
-#meter { height:8px; border-radius:4px; background:var(--well); overflow:hidden; }
-#level { height:100%; width:0; background:var(--on); }
+body { margin:0; background:var(--bar); color:var(--text); font:500 16px/1.25 Instrument,system-ui,sans-serif; -webkit-user-select:none; user-select:none; -webkit-text-size-adjust:100%; }
+main { max-width:460px; margin:auto; padding:max(10px,env(safe-area-inset-top)) 12px max(20px,env(safe-area-inset-bottom)); display:grid; grid-template-columns:minmax(0,1fr); gap:10px; transition:opacity .15s; }
+header { display:flex; align-items:center; gap:10px; min-height:48px; padding:0 2px 0 6px; }
+header svg { width:38px; height:24px; color:var(--gold); }
+h1 { flex:1; font-size:21px; font-weight:600; margin:0; letter-spacing:-.01em; } h1 b { font-weight:600; color:var(--gold); }
+/* A module of the window: a raised panel with a darker strip for its title. */
+section, details { border-radius:12px; background:linear-gradient(var(--dock-top),var(--dock-low)); border:1px solid; border-color:var(--rim) var(--rim) var(--rim-low); box-shadow:0 0 0 1px var(--seam),0 2px 3px var(--drop); overflow:hidden; }
+h2, summary { display:flex; align-items:center; gap:10px; margin:0; min-height:34px; padding:0 14px; background:var(--head); border-bottom:1px solid var(--line); color:var(--muted); font-size:12px; font-weight:500; letter-spacing:.03em; text-transform:uppercase; }
+.in { padding:12px; display:grid; gap:12px; }
+.row { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:8px; }
+button { font:inherit; color:var(--text); min-height:48px; padding:4px; border-radius:9px; border:1px solid; border-color:var(--rim) var(--rim) var(--rim-low); background:linear-gradient(var(--key-top),var(--key-low)); box-shadow:0 0 0 1px var(--seam),0 2px 2px var(--drop),0 -1px 0 1px var(--shine); touch-action:manipulation; font-variant-numeric:tabular-nums; }
+button:active { background:linear-gradient(var(--key-low),var(--key-low)); box-shadow:0 0 0 1px var(--seam),inset 0 2px 3px var(--drop); }
+button[aria-pressed=true] { --tint:var(--accent); color:var(--tint); background:var(--accent-on); border-color:var(--tint); }
+button.warn[aria-pressed=true] { --tint:var(--warn); background:var(--warn-on); }
+button.bad[aria-pressed=true] { --tint:var(--danger); background:var(--danger-on); }
+button:focus-visible, #fader:focus-visible, select:focus-visible, summary:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+summary:focus-visible { outline-offset:-3px; }
+.round { width:46px; min-height:46px; border-radius:50%; display:grid; place-items:center; flex:none; } .round svg { width:20px; height:20px; color:inherit; }
+/* A recess in a panel. */
+.well, .choice { background:var(--well); border:1px solid; border-color:var(--rim-low) var(--rim) var(--rim); box-shadow:inset 0 2px 4px var(--drop),0 1px 0 var(--shine); border-radius:10px; }
+.choice { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); }
+.choice button { min-height:44px; border-color:transparent; background:none; box-shadow:none; color:var(--muted); }
+.choice button[aria-pressed=true] { color:var(--tint); background:linear-gradient(var(--shine),transparent),var(--accent-on); border-color:var(--rim) var(--rim) var(--rim-low); box-shadow:0 0 0 1px var(--seam); }
+.choice button.warn[aria-pressed=true] { background:linear-gradient(var(--shine),transparent),var(--warn-on); }
+.pick { position:relative; display:grid; grid-template-columns:62px minmax(0,1fr); align-items:center; color:var(--muted); font-size:14px; }
+.pick select { appearance:none; -webkit-appearance:none; font:500 16px/1.25 Instrument,system-ui,sans-serif; color:var(--text); width:100%; height:46px; padding:0 38px 0 12px; text-overflow:ellipsis; }
+.pick option { background:var(--bg); color:var(--text); }
+.pick svg { position:absolute; right:12px; width:16px; height:16px; pointer-events:none; }
+#screen { display:grid; grid-template-columns:48px 1fr 48px; align-items:center; gap:4px 8px; padding:12px; background:linear-gradient(var(--spot),var(--bg) 70%); }
+#db { font-size:42px; line-height:52px; font-weight:600; text-align:center; font-variant-numeric:tabular-nums; letter-spacing:-.02em; white-space:nowrap; } #db small { font-size:18px; font-weight:500; color:var(--muted); letter-spacing:0; margin-left:5px; }
+.muted #db { color:var(--danger); }
+/* Bars as in the window: a mask cuts them out of plain colours, and `lit` shows only the part that is on. */
+#meter { grid-column:1/-1; position:relative; height:9px; }
+#meter i { position:absolute; inset:0; --bars:repeating-linear-gradient(90deg,#000 0 2px,transparent 2px 4px); -webkit-mask:var(--bars); mask:var(--bars); background:linear-gradient(90deg,var(--good) 80%,var(--warn) 80% 93.3%,var(--danger) 93.3%); opacity:.2; }
+#meter #level { opacity:1; clip-path:inset(0 100% 0 0); }
+#fader { position:relative; height:60px; margin:0 9px; touch-action:none; cursor:ew-resize; border-radius:6px; }
+#fader div { position:absolute; inset:8px 0; clip-path:polygon(0 88%,100% 0,100% 100%,0 100%); }
+#fader i { position:absolute; inset:0; background:repeating-linear-gradient(90deg,var(--line) 0 2px,transparent 2px 5px); }
+#fader #fill { background:repeating-linear-gradient(90deg,var(--accent) 0 2px,transparent 2px 5px); clip-path:inset(0 100% 0 0); }
+.muted #fader #fill { background:repeating-linear-gradient(90deg,var(--faint) 0 2px,transparent 2px 5px); }
+#handle { position:absolute; top:3px; bottom:3px; left:0; width:22px; margin-left:-11px; border-radius:6px; background:linear-gradient(90deg,transparent 9px,var(--accent) 9px 11px,transparent 11px),linear-gradient(var(--cap-top),var(--cap-low)); border:1px solid; border-color:var(--rim) var(--rim) var(--rim-low); box-shadow:0 0 0 1px var(--seam),0 3px 5px var(--drop); }
+summary { list-style:none; min-height:46px; cursor:pointer; border-bottom-color:transparent; } summary::-webkit-details-marker { display:none; }
+details[open] summary { border-bottom-color:var(--line); }
+summary span { flex:1; text-align:right; text-transform:none; letter-spacing:0; font-size:14px; color:var(--warn); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+summary svg { width:16px; height:16px; flex:none; transition:transform .15s; } details[open] summary svg { transform:rotate(180deg); }
+.name { display:flex; justify-content:space-between; color:var(--muted); font-size:14px; margin-bottom:-5px; } .name span { color:var(--accent); }
 dl { margin:0; display:grid; grid-template-columns:repeat(4,1fr); gap:8px; text-align:center; }
-dt { color:var(--muted); font-size:12px; } dd { margin:0; font-variant-numeric:tabular-nums; }
-#lost { color:var(--warn); text-align:center; min-height:21px; }
-.off section { opacity:.45; pointer-events:none; }
+dt { color:var(--muted); font-size:12px; } dd { margin:2px 0 0; font-size:17px; color:var(--result); font-variant-numeric:tabular-nums; }
+#lost { position:fixed; z-index:1; left:50%; bottom:max(20px,env(safe-area-inset-bottom)); transform:translateX(-50%); width:max-content; max-width:calc(100% - 32px); padding:12px 18px; border-radius:12px; background:var(--dock-low); border:1px solid var(--warn); box-shadow:0 6px 20px var(--drop); color:var(--warn); text-align:center; } #lost:empty { display:none; }
+.off { opacity:.45; pointer-events:none; }
+@media (max-width:360px) { .choice button { font-size:14px; padding:4px 0; } }
+@media (prefers-reduced-motion:reduce) { * { transition:none !important; } }
 </style>
 </head>
 <body>
-<main id="main" class="off">
-<header><div><h1>Odin EQ</h1><div id="device"></div></div><button id="power" style="min-width:84px" aria-pressed="false">Start</button></header>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol></svg>
 <div id="lost" role="status">Connecting…</div>
-<section aria-label="Volume">
-<div id="db">–</div>
-<div id="fader" role="slider" tabindex="0" aria-label="Volume" aria-valuemin="-80" aria-valuemax="0"><div id="fill"></div></div>
-<div id="meter"><div id="level"></div></div>
-<div class="row"><button data-do="volume_down" aria-label="1 dB quieter">− 1 dB</button><button data-do="volume_up" aria-label="1 dB louder">+ 1 dB</button></div>
+<main id="main" class="off">
+<header><svg id="logo" viewBox="0 0 38 24" aria-hidden="true"><path fill="currentColor" opacity=".4"/><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/></svg><h1>Odin<b>EQ</b></h1>
+<button id="power" class="round" aria-pressed="false" aria-label="EQ is running"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button></header>
+<section id="volume" aria-label="Volume"><h2>Volume</h2><div class="in">
+<div id="screen" class="well"><button data-do="volume_down" aria-label="1 dB quieter">−1</button><div id="db">–</div><button data-do="volume_up" aria-label="1 dB louder">+1</button><div id="meter" aria-hidden="true"><i></i><i id="level"></i></div></div>
+<div id="fader" role="slider" tabindex="0" aria-label="Volume" aria-valuemin="-80" aria-valuemax="0"><div><i></i><i id="fill"></i></div><span id="handle"></span></div>
 <div class="row" id="keys"></div>
 <div class="row"><button class="bad" data-switch="mute">Mute</button><button class="warn" data-switch="dim">Dim</button><button data-switch="night">Night</button></div>
-</section>
-<section aria-label="Sleep timer"><div id="sleeping">Sleep timer</div><div class="row" id="sleep"></div></section>
-<section aria-label="Output"><div class="row" id="outputs"></div></section>
-<section aria-label="Preset"><select id="preset" aria-label="Preset"></select></section>
-<section aria-label="Listen"><div class="row" id="listen"></div>
-<div class="row"><button class="warn" data-switch="bypass">Bypass</button><button data-switch="compare">Compare B</button></div></section>
-<section aria-label="Loudness"><dl><div><dt>Short term</dt><dd id="short"></dd></div><div><dt>Integrated</dt><dd id="integrated"></dd></div><div><dt>Range</dt><dd id="range"></dd></div><div><dt>True peak</dt><dd id="peak"></dd></div></dl></section>
+</div></section>
+<section aria-label="Sound"><h2>Sound</h2><div class="in">
+<label class="pick">Output<select id="output" class="well"></select><svg aria-hidden="true"><use href="#down"/></svg></label>
+<label class="pick">Preset<select id="preset" class="well"></select><svg aria-hidden="true"><use href="#down"/></svg></label>
+<div class="row"><button class="warn" data-switch="bypass">Bypass EQ</button><button data-switch="compare">Compare A/B</button></div>
+</div></section>
+<details id="more"><summary>More<span id="active"></span><svg aria-hidden="true"><use href="#down"/></svg></summary><div class="in">
+<div class="name">Listen to</div><div class="choice" id="listen" role="group" aria-label="Listen to"></div>
+<div class="name">Sleep timer, minutes<span id="sleeping"></span></div><div class="choice" id="sleep" role="group" aria-label="Sleep timer in minutes"></div>
+<div class="name">Loudness</div><dl><div><dt>Short term</dt><dd id="short"></dd></div><div><dt>Integrated</dt><dd id="integrated"></dd></div><div><dt>Range</dt><dd id="range"></dd></div><div><dt>True peak</dt><dd id="peak"></dd></div></dl>
+</div></details>
 </main>
 <script>
 "use strict";
@@ -63,35 +103,49 @@ const ask = (method, path) => fetch(path, {method, headers: {"X-Key": key}, cach
 	if (!r.ok) throw new Error("");
 	return r.json();
 });
+function theme(light) { document.documentElement.className = light ? "light" : ""; document.querySelector("[name=theme-color]").content = light ? "#dadde0" : "#111213"; }
+theme(matchMedia("(prefers-color-scheme: light)").matches); // until EQ tells its own
+{ // the curve of draw_logo
+	const points = Array.from({length: 25}, (_, i) => { const t = i / 24; return (1 + t * 36).toFixed(1) + " " + (12 - 11 * (0.95 * Math.exp(-(((t - 0.68) * 7) ** 2)) - 0.75 * Math.exp(-(((t - 0.3) * 5.5) ** 2)))).toFixed(1); }).join("L");
+	const [area, line] = $("logo").children; line.setAttribute("d", "M" + points); area.setAttribute("d", "M1 12L" + points + "L37 12Z");
+}
 const lost = e => { if (++failures > 1 || e.message.startsWith("This")) { $("main").className = "off"; $("lost").textContent = e.message.startsWith("This") ? e.message : "No connection to EQ. Trying again…"; } };
 const act = query => ask("POST", "/do?" + query).then(show, lost);
 function press(b, on) { b.setAttribute("aria-pressed", on); }
 function volume(db) {
-	$("db").textContent = number(db) + " dB";
-	$("fill").style.width = Math.max(0, (db / 60 + 1) * 100) + "%";
+	const share = Math.max(0, (db / 60 + 1) * 100);
+	$("db").innerHTML = number(db) + "<small>dB</small>";
+	$("fill").style.clipPath = "inset(0 " + (100 - share) + "% 0 0)"; $("handle").style.left = share + "%";
 	$("fader").setAttribute("aria-valuenow", db.toFixed(1)); $("fader").setAttribute("aria-valuetext", number(db) + " dB");
 }
 function fill(parent, labels, make) {
 	while (parent.children.length < labels.length) { const i = parent.children.length, b = document.createElement("button"); b.onclick = () => act(make(i)); parent.append(b); }
 	labels.forEach((label, i) => { parent.children[i].textContent = label; });
 }
+function choices(list, names, chosen) {
+	const key = names.join("\n");
+	if (key !== list.dataset.names) { list.dataset.names = key; list.replaceChildren(...names.map(n => new Option(n, n))); }
+	if (document.activeElement !== list) list.value = chosen;
+}
+const LISTEN = ["Stereo", "Mono", "Sides", "Left", "Right"], SLEEP = [0, 15, 30, 60, 90];
 function show(s) {
 	state = s; failures = 0; $("main").className = ""; $("lost").textContent = "";
-	$("device").textContent = s.device; $("power").textContent = s.running ? "Stop" : "Start"; press($("power"), s.running);
+	theme(s.light); press($("power"), s.running); $("volume").className = s.mute ? "muted" : "";
 	if (!dragging && wanted === null) volume(s.volume);
-	$("level").style.width = Math.max(0, Math.min(1, 20 * Math.log10(Math.max(s.level, 1e-6)) / 60 + 1)) * 100 + "%";
+	$("level").style.clipPath = "inset(0 " + (100 - Math.max(0, Math.min(1, 20 * Math.log10(Math.max(s.level, 1e-6)) / 60 + 1)) * 100) + "% 0 0)";
 	document.querySelectorAll("[data-switch]").forEach(b => press(b, s[b.dataset.switch]));
 	fill($("keys"), s.keys.map(k => number(k) + " dB"), i => "action=volume_" + (i + 1));
 	s.keys.forEach((k, i) => press($("keys").children[i], Math.abs(k - s.volume) < 0.05));
-	fill($("outputs"), ["Output A", "Output B", "Output C"], i => "action=output_" + "abc"[i]);
-	fill($("listen"), ["Stereo", "Mono", "Sides", "L", "R"], i => "listen=" + i);
-	fill($("sleep"), ["Off", "15", "30", "60", "90"], i => "sleep=" + [0, 15, 30, 60, 90][i]);
-	press($("sleep").children[0], !s.sleep);
-	$("sleeping").textContent = s.sleep ? "Sleep timer: " + s.sleep + " min left" : "Sleep timer, in minutes";
-	const names = s.presets.includes(s.preset) ? s.presets : [s.preset || "No preset", ...s.presets], list = $("preset");
-	if (names.join("\n") !== list.dataset.names) { list.dataset.names = names.join("\n"); list.replaceChildren(...names.map(n => new Option(n, n))); }
-	if (document.activeElement !== list) list.value = s.preset || "No preset";
-	[...$("outputs").children].forEach((b, i) => press(b, i === s.output));
+	fill($("listen"), LISTEN, i => "listen=" + i);
+	fill($("sleep"), SLEEP.map(m => m || "Off"), i => "sleep=" + SLEEP[i]);
+	const set = s.sleep ? SLEEP.findIndex(m => m >= s.sleep) : 0;
+	[...$("sleep").children].forEach((b, i) => press(b, i === set));
+	$("sleeping").textContent = s.sleep ? s.sleep + " min left" : "";
+	// What is on in here is easy to forget while it is closed.
+	$("active").textContent = [s.listen ? LISTEN[s.listen] + (s.listen > 2 ? " only" : "") : "", s.sleep ? "Sleep in " + s.sleep + " min" : ""].filter(Boolean).join(" · ");
+	choices($("output"), s.outputs, s.outputs[s.output]);
+	const none = s.preset || "No preset";
+	choices($("preset"), s.presets.includes(s.preset) ? s.presets : [none, ...s.presets], none);
 	[...$("listen").children].forEach((b, i) => { b.className = i ? "warn" : ""; press(b, i === s.listen); });
 	for (const id of ["short", "integrated", "range", "peak"]) $(id).textContent = number(s[id]);
 }
@@ -111,6 +165,7 @@ fader.onkeydown = e => { const step = {ArrowLeft: -1, ArrowDown: -1, ArrowRight:
 document.querySelectorAll("[data-do]").forEach(b => { b.onclick = () => act("action=" + b.dataset.do); });
 document.querySelectorAll("[data-switch]").forEach(b => { b.onclick = () => act("action=" + b.dataset.switch + "&on=" + (state[b.dataset.switch] ? 0 : 1)); });
 $("preset").onchange = e => { const name = e.target.value; e.target.blur(); if (state.presets.includes(name)) act("preset=" + encodeURIComponent(name)); };
+$("output").onchange = e => { const i = e.target.selectedIndex; e.target.blur(); act("action=output_" + "abc"[i]); };
 $("power").onclick = () => act("action=power&on=" + (state && state.running ? 0 : 1));
 (async function poll() {
 	if (!document.hidden && !sending) await ask("GET", "/state").then(s => { if (!sending) show(s); }, lost);
