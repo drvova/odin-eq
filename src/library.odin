@@ -34,21 +34,36 @@ library_load :: proc(index: int) {
 }
 
 choose_preset_folder :: proc() {
-	com := win.CoInitializeEx(nil, .APARTMENTTHREADED)
-	defer if com >= 0 { win.CoUninitialize() }
-	NEW_DIALOG_STYLE :: 0x40
-	info := win.BROWSEINFOW{
-		hwndOwner = win.HWND(rl.GetWindowHandle()),
-		lpszTitle = win.utf8_to_wstring("Folder for presets. Choose one in OneDrive or Dropbox to share them between computers."),
-		ulFlags   = win.BIF_RETURNONLYFSDIRS | NEW_DIALOG_STYLE,
-	}
-	chosen := win.SHBrowseForFolderW(&info)
-	if chosen == nil { return }
-	defer win.CoTaskMemFree(chosen)
-	path: [win.MAX_PATH_WIDE]u16
-	if !win.SHGetPathFromIDListW(chosen, raw_data(path[:])) { warn("This folder cannot be used."); return }
-	name, _ := win.wstring_to_utf8(cstring16(raw_data(path[:])), -1, context.temp_allocator)
+	name, ok := folder_dialog("Folder for presets", preset_folder())
+	if !ok { return }
 	set_string(&app.preset_dir, name)
 	library_refresh()
 	note("Presets are now in %s", name)
+}
+
+// `ok` is false when the user cancels.
+@(private="file")
+folder_dialog :: proc(title, start: string) -> (path: string, ok: bool) {
+	dialog: ^win.IFileOpenDialog
+	if win.CoCreateInstance(win.CLSID_FileOpenDialog, nil, win.CLSCTX_INPROC_SERVER, win.IID_IFileOpenDialog, (^rawptr)(&dialog)) < 0 {
+		warn("The folder dialog could not be opened.")
+		return
+	}
+	defer dialog->Release()
+	dialog->SetOptions(win.FOS_PICKFOLDERS | win.FOS_FORCEFILESYSTEM)
+	dialog->SetTitle(win.utf8_to_wstring(title))
+	folder: ^win.IShellItem
+	if win.SHCreateItemFromParsingName(win.utf8_to_wstring(start), nil, win.IID_IShellItem, (^rawptr)(&folder)) >= 0 {
+		dialog->SetFolder(folder)
+		folder->Release()
+	}
+	if dialog->Show(win.HWND(rl.GetWindowHandle())) < 0 { return }
+	chosen: ^win.IShellItem
+	if dialog->GetResult(&chosen) < 0 { return }
+	defer chosen->Release()
+	wide: win.LPWSTR
+	if chosen->GetDisplayName(.FILESYSPATH, &wide) < 0 { return }
+	defer win.CoTaskMemFree(rawptr(wide))
+	name, err := win.wstring_to_utf8(cstring16(wide), -1, context.temp_allocator)
+	return name, err == nil
 }

@@ -252,7 +252,9 @@ legend :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 	mid := r.y + r.height / 2
 	readout_left := draw_readout(r, plot)
 	x := r.x
-	entry :: proc(x: ^f32, r: rl.Rectangle, label: string, color: rl.Color) {
+	// Left out when it would run into the readout; the controls show the same state.
+	entry :: proc(x: ^f32, r: rl.Rectangle, limit: f32, label: string, color: rl.Color) {
+		if x^ + text_width(label) + 25 > limit { return }
 		mid := r.y + r.height / 2
 		rl.DrawRectangleRec({x^, mid - 1, 18, 2}, color)
 		text({x^ + 25, r.y, 120, r.height}, label, color)
@@ -268,7 +270,7 @@ legend :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 		x += 31
 		rule(x, r.y, r.y + r.height)
 		x += 16
-		entry(&x, r, "Original L, R" if app.right != nil else "Original", theme.original)
+		entry(&x, r, readout_left - 16, "Original L, R" if app.right != nil else "Original", theme.original)
 	}
 	if app.bounds[0] != nil {
 		text({x, r.y, 60, r.height}, "Bounds")
@@ -291,11 +293,11 @@ legend :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 		}
 		x += w + 8
 	}
-	if dsp.impulse_loaded(&app.impulse) { entry(&x, r, "Precise filter" if app.precise else "Convolution", theme.tone) }
-	if app.compare.enabled { entry(&x, r, "Reference", theme.muted) }
+	if dsp.impulse_loaded(&app.impulse) { entry(&x, r, readout_left - 16, "Precise filter" if app.precise else "Convolution", theme.tone) }
+	if app.compare.enabled { entry(&x, r, readout_left - 16, "Reference", theme.muted) }
 	if channel := result_channel(); channel != .Both && app.eq.count > 0 {
 		start := x
-		entry(&x, r, "Result for Mid" if channel == .Mid else "Result for Side", theme.result)
+		entry(&x, r, readout_left - 16, "Result for Mid" if channel == .Mid else "Result for Side", theme.result)
 		if hovered({start, r.y, x - start, r.height}) {
 			tooltip("Sound that is the same in both channels, such as vocals" if channel == .Mid else "Sound that differs between the channels, such as width and reverb")
 		}

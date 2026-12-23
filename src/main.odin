@@ -157,6 +157,8 @@ main :: proc() {
 	app.compare.reference.auto_preamp = true
 	app.tone = {freq = 1000, level_db = -30}
 	app.output_config.factor = 1
+	// Before miniaudio, which would otherwise choose the mode in which file dialogs hang.
+	if win.CoInitializeEx(nil, .APARTMENTTHREADED) < 0 { warn("File dialogs may not open.") }
 	app.engine = new(audio.Engine)
 	if error := audio.engine_init(app.engine); error != "" { warn("%s", error) }
 	defer audio.engine_destroy(app.engine)
