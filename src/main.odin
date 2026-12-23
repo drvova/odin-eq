@@ -59,6 +59,8 @@ App :: struct {
 	source_volume:   f32, // 0 to 1; see audio.device_volume
 	output_caps:     audio.Capabilities,
 	output_config:   audio.Output_Config,
+	slot:            int, // of the output in use, see outputs.odin
+	slots:           [OUTPUTS]Remembered,
 	refresh_devices: bool,
 	block:           Input_Block,
 
@@ -336,6 +338,9 @@ shortcuts :: proc() {
 	case rl.IsKeyPressed(.T):      toggle_tone_panel()
 	case rl.IsKeyPressed(.I):      app.inspect = app.selected >= 0 && !app.inspect
 	case rl.IsKeyPressed(.L):      cycle_theme()
+	case rl.IsKeyPressed(.F2):     switch_output(0)
+	case rl.IsKeyPressed(.F3):     switch_output(1)
+	case rl.IsKeyPressed(.F4):     switch_output(2)
 	case rl.IsKeyPressed(.F1):     app.dialog = .Shortcuts
 	}
 }
@@ -567,11 +572,15 @@ choose_device :: proc(slot: ^string, name: string) {
 	query_capabilities()
 	running := audio_wanted()
 	stop_audio() // so that source_rate() describes the new device
+	check_upsampling()
+	if running { start_audio() }
+}
+
+check_upsampling :: proc() {
 	if app.output_config.factor > 1 && !factor_supported(app.output_config.factor) {
 		app.output_config.factor = 1
 		note("Upsampling was turned off because this device does not support the rate.")
 	}
-	if running { start_audio() }
 }
 
 // Exclusive mode can bypass the Windows volume, so a level that was comfortable before,

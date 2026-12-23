@@ -818,7 +818,7 @@ filter_labels :: proc() -> []string {
 
 LISTEN_HEIGHT :: 38 + GAP
 
-// What is heard, how loud the music is, and quick changes of the volume.
+// Which output plays, what is heard, how loud the music is, and quick changes of the volume.
 listen_row :: proc(area: rl.Rectangle) {
 	r := inset(area, GAP, GAP / 2)
 	module(r, theme.dock)
@@ -826,6 +826,9 @@ listen_row :: proc(area: rl.Rectangle) {
 	y := r.y + (r.height - H) / 2
 
 	x := r.x + 11
+	icon({x + 8, y + H / 2}, .Speaker, theme.muted)
+	x += 24
+	x += output_switch({x, y, 84, H}) + 16
 	text({x, y, 60, H}, "LISTEN", theme.muted, .Label)
 	x += text_width("LISTEN", .Label) + 12
 	WIDTH :: 268
@@ -857,7 +860,7 @@ listen_row :: proc(area: rl.Rectangle) {
 	}
 
 	// Loudness, centred in the space between.
-	VALUE, NEXT, RESET :: 42, 22, 28
+	VALUE, RESET :: 42, 28
 	now := audio.engine_loudness(app.engine)
 	Reading :: struct { label, tip: string, value: f64 }
 	readings := [4]Reading{
@@ -867,8 +870,9 @@ listen_row :: proc(area: rl.Rectangle) {
 		{"TRUE PEAK", "Highest peak since the reset, also between samples, in dBTP. Above 0 it can clip at full volume", now.peak},
 	}
 	width := f32(RESET)
-	for reading in readings { width += text_width(reading.label, .Label) + VALUE + NEXT }
-	x += max((right - x - width) / 2, 0)
+	for reading in readings { width += text_width(reading.label, .Label) + VALUE }
+	next := clamp((right - x - width) / (len(readings) + 2), 8, 22)
+	x += max((right - x - width - len(readings) * next) / 2, 0)
 	for reading in readings {
 		label := text_width(reading.label, .Label)
 		explain({x, y, label + VALUE, H}, reading.tip)
@@ -880,9 +884,32 @@ listen_row :: proc(area: rl.Rectangle) {
 			if reading.label == "TRUE PEAK" && reading.value > 0 { color = theme.danger }
 		}
 		text({x + label, y, VALUE, H}, value, color, .Body, .Right) // so that a changing number moves nothing
-		x += label + VALUE + NEXT
+		x += label + VALUE + next
 	}
 	if icon_button({"loudness-reset", 0}, {x, y, RESET, H}, .Reset, "Measure from now on", enabled = app.engine.running, size = 14) { audio.engine_loudness_reset(app.engine) }
+}
+
+@(private="file")
+output_switch :: proc(r: rl.Rectangle) -> (width: f32) {
+	cells := even_cells(r, OUTPUTS)
+	pressed, hot := switch_cells({"output-slot", 0}, r, cells, app.slot, theme.accent)
+	for name, i in OUTPUT_NAMES {
+		state, edit := output_state(i)
+		if i == hot {
+			key := i + 2 // F2 to F4
+			if state.used {
+				device := state.output if state.output != "" else "no device"
+				preset := app.presets[edit.preset].name
+				tooltip(fmt.tprintf("Output %s (F%d): %s at %s%s%s. Remembers its device, volume, EQ and filter", name, key, device, format_number(state.volume_db, .Decibels), ", " if preset != "" else "", preset))
+			} else {
+				tooltip(fmt.tprintf("Output %s (F%d) is not set up yet. It starts as a copy of the present one, then remembers its own device, volume, EQ and filter", name, key))
+			}
+		}
+		color := theme.accent if i == app.slot else rl.ColorLerp(theme.muted if state.used else theme.faint, theme.text, warmth(cell_id({"output-slot", 0}, i), i == hot))
+		text(cells[i], name, color, .Body, .Center)
+	}
+	if pressed >= 0 { switch_output(pressed) }
+	return r.width
 }
 
 // ---- Tone generator ----

@@ -266,10 +266,11 @@ draw_shortcuts_dialog :: proc(w, h: f32) {
 		{"B", "Compare"},
 		{"M, D", "Mute, dim"},
 		{"1, 2, 3", "Set the volume to a stored level"},
+		{"F2, F3, F4", "Output A, B or C"},
 		{"T", "Tone generator"},
 	}
 	ROW, TITLE, COLUMN, GAP :: 28, 36, 340, 32
-	r := dialog_frame("Keyboard shortcuts", w, h, 2 * COLUMN + GAP + 40, 48 + 2 * TITLE + f32(len(left) - 2) * ROW + 70)
+	r := dialog_frame("Keyboard shortcuts", w, h, 2 * COLUMN + GAP + 40, 48 + 2 * TITLE + f32(max(len(left), len(right)) - 2) * ROW + 70)
 	for rows, column in ([2][]Row{left, right}) {
 		x, y := r.x + 20 + f32(column) * (COLUMN + GAP), r.y + 48
 		for row in rows {

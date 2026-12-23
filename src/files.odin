@@ -366,7 +366,6 @@ select_filter :: proc(number: int) {
 	filter: Filter
 	if number > 0 { filter = app.filters[number - 1] }
 	app.filter, app.impulse, app.precise = number, filter.impulse, filter.precise
-	saved.precise = false
 	set_string(&app.impulse_path, filter.path)
 	impulse_changed()
 }
@@ -407,28 +406,38 @@ restore_curves :: proc(session: ^Session) -> (ok: bool) {
 }
 
 @(private="file")
-Session :: struct {
-	source, output: string,
-	running:        bool,
-	auto_preamp:    bool,
-	volume_db:      f64,
-	volume_keys:    [3]f64,
-	impulse:        string,
+Output_Session :: struct {
+	used:           bool,
+	output:         string,
 	exclusive:      bool,
 	upsampling:     int,
 	filter:         audio.Filter_Length,
-	light:          bool,
+	volume_db:      f64,
 	monitor:        audio.Monitor,
-	channel:        int,
+	eq:             string, // as a preset; "" for the output in use, whose EQ is in session.txt
+	auto_preamp:    bool,
+	impulse:        string,
 	precise:        bool, // `impulse` is our own filter, kept next to this file
+	preset_name:    string,
+	preset_path:    string,
+	preset_changed: bool,
+}
+
+@(private="file")
+Session :: struct {
+	using _:        Output_Session, // the one in use, also in files from before there were several
+	slot:           int,
+	outputs:        [OUTPUTS]Output_Session, // the others
+	source:         string,
+	running:        bool,
+	volume_keys:    [3]f64,
+	light:          bool,
+	channel:        int,
 	export_without_headroom: bool,
 	spectrum:       bool,
 	route:          bool,
 	route_back:     string,
 	preset_dir:     string,
-	preset_name:    string,
-	preset_path:    string,
-	preset_changed: bool,
 	measurement:    string, // this and the following are paths
 	right:          string,
 	target:         string,
@@ -449,11 +458,15 @@ session_path :: proc(name: string) -> (path: string, ok: bool) {
 	return joined, true
 }
 
+// Filters made by Auto-EQ, by output.
+@(private="file")
+PRECISE_FILES := [OUTPUTS]string{"precise.wav", "precise-b.wav", "precise-c.wav"}
+
 // What is on disk already, so that autosaving only writes changes.
 @(private="file")
 saved: struct {
 	settings, eq: string,
-	precise:      bool, // precise.wav holds the current filter
+	precise:      [OUTPUTS]int, // which of app.filters each of PRECISE_FILES holds, as app.filter
 	checked_at:   f64,
 }
 
@@ -476,44 +489,104 @@ replace_file :: proc(path: string, data: []byte) -> bool {
 	return err == nil && closed == nil && os.rename(temporary, path) == nil
 }
 
+// Writes the output's filter to its file if Auto-EQ made it and it is not there yet.
+@(private="file")
+output_session :: proc(index: int) -> (session: Output_Session) {
+	state, edit := output_state(index)
+	if !state.used { return }
+	preset := &app.presets[edit.preset]
+	session = {
+		used        = true,
+		output      = state.output,
+		exclusive   = state.config.exclusive,
+		upsampling  = state.config.factor,
+		filter      = state.config.filter,
+		volume_db   = state.volume_db,
+		monitor     = state.monitor,
+		auto_preamp = edit.eq.auto_preamp,
+		impulse     = state.impulse_path,
+		preset_name = preset.name,
+		preset_path = preset.path,
+		preset_changed = edit.preset > 0 && edit.eq != preset.saved,
+	}
+	if index != app.slot { session.eq = dsp.preset_format(&edit.eq, edit.eq.preamp, context.temp_allocator) }
+	if edit.filter == 0 || !app.filters[edit.filter - 1].precise { return }
+	session.precise = true
+	path := session_path(PRECISE_FILES[index]) or_else ""
+	if saved.precise[index] != edit.filter && path != "" {
+		impulse := &app.filters[edit.filter - 1].impulse
+		data := dsp.impulse_format(impulse.samples, int(impulse.sample_rate), context.temp_allocator)
+		saved.precise[index] = edit.filter if replace_file(path, data) else 0
+	}
+	session.impulse = path if saved.precise[index] == edit.filter else ""
+	return
+}
+
+// Makes a saved output the present state, except for its EQ. False when its filter could not be opened.
+@(private="file")
+restore_output :: proc(session: ^Output_Session, index: int) -> (ok: bool) {
+	ok = true
+	app.eq.auto_preamp = session.auto_preamp
+	set_string(&app.output, session.output)
+	app.volume_db = clamp(session.volume_db, -80, 0)
+	switch session.upsampling {
+	case 2, 4, 8, 16: app.output_config = {true, session.upsampling, session.filter}
+	case:             app.output_config = {session.exclusive, 1, session.filter}
+	}
+	app.monitor = session.monitor
+	if app.monitor.cutoff_hz == 0 { app.monitor.cutoff_hz = 650 }
+	if app.monitor.feed_db == 0 { app.monitor.feed_db = -9.5 }
+	if app.monitor.dim_db == 0 { app.monitor.dim_db = DIM_DB }
+	if app.monitor.listen < min(audio.Listen) || app.monitor.listen > max(audio.Listen) { app.monitor.listen = .Stereo }
+
+	select_filter(0)
+	if session.impulse != "" {
+		// Outputs with the same file share it, and then switch without a pause.
+		known := 0
+		for f, i in app.filters { if !session.precise && f.path == session.impulse { known = i + 1 } }
+		if known > 0 { select_filter(known) } else { ok = load_impulse(session.impulse) }
+		if ok && session.precise {
+			filter := &app.filters[app.filter - 1]
+			set_string(&filter.path, "")
+			filter.precise = true
+			select_filter(app.filter)
+			saved.precise[index] = app.filter
+		} else if !ok && !session.precise {
+			set_string(&app.impulse_path, session.impulse) // perhaps on a drive that is not connected now
+		}
+	}
+
+	app.preset = 0
+	if session.preset_name != "" {
+		in_file := app.eq
+		if session.preset_changed {
+			in_file = {}
+			// Another output may have the same preset unchanged.
+			for p in app.presets { if p.path != "" && strings.equal_fold(p.path, session.preset_path) { in_file = p.saved } }
+		}
+		use_preset(session.preset_name, session.preset_path, in_file)
+	}
+	return
+}
+
 session_save :: proc(only_changes := false) {
 	settings_path := session_path("settings.json") or_else ""
 	eq_path := session_path("session.txt") or_else ""
 	if settings_path == "" || eq_path == "" { warn("Settings could not be saved."); return }
-	impulse_path := app.impulse_path
-	if app.precise {
-		impulse_path = session_path("precise.wav") or_else ""
-		if !saved.precise && impulse_path != "" {
-			data := dsp.impulse_format(app.impulse.samples, int(app.impulse.sample_rate), context.temp_allocator)
-			saved.precise = replace_file(impulse_path, data)
-		}
-		if !saved.precise { impulse_path = "" }
-	}
 	overlays := make([]string, len(app.overlays), context.temp_allocator)
 	for o, i in app.overlays { overlays[i] = o.path }
 	session := Session{
+		slot        = app.slot,
 		source      = app.source,
-		output      = app.output,
 		running     = audio_wanted(),
-		auto_preamp = app.eq.auto_preamp,
-		volume_db   = app.volume_db,
 		volume_keys = app.volume_keys,
-		impulse     = impulse_path,
-		exclusive   = app.output_config.exclusive,
-		upsampling  = app.output_config.factor,
-		filter      = app.output_config.filter,
 		light       = app.light,
-		monitor     = app.monitor,
 		channel     = int(app.channel),
-		precise     = app.precise,
 		export_without_headroom = app.export_without_headroom,
 		spectrum    = app.spectrum,
 		route       = app.route,
 		route_back  = app.route_back,
 		preset_dir  = app.preset_dir,
-		preset_name = app.presets[app.preset].name,
-		preset_path = app.presets[app.preset].path,
-		preset_changed = preset_changed(),
 		measurement = app.measurement_path,
 		right       = app.right_path,
 		target      = app.target_path,
@@ -524,6 +597,8 @@ session_save :: proc(only_changes := false) {
 		card_moved  = app.graph.card_moved,
 		card_at     = app.graph.card_at,
 	}
+	(^Output_Session)(&session)^ = output_session(app.slot) // its first member, which has no name so that JSON does not nest it
+	for &other, i in session.outputs { if i != app.slot { other = output_session(i) } }
 	data, err := json.marshal(session, {pretty = true}, context.temp_allocator)
 	eq := dsp.preset_format(&app.eq, app.eq.preamp, context.temp_allocator)
 	if only_changes && string(data) == saved.settings && eq == saved.eq { return }
@@ -557,46 +632,32 @@ session_load :: proc() -> (resume: bool) {
 		}
 		return false
 	}
-	app.eq.auto_preamp = session.auto_preamp
 	set_string(&app.source, session.source)
-	set_string(&app.output, session.output)
-	app.volume_db = clamp(session.volume_db, -80, 0)
-	if session.volume_keys != 0 { for db, i in session.volume_keys { app.volume_keys[i] = clamp(db, -80, 0) } } // files from before have none
-	switch session.upsampling {
-	case 2, 4, 8, 16: app.output_config = {true, session.upsampling, session.filter}
-	case:             app.output_config = {session.exclusive, 1, session.filter}
+	current, loaded := app.eq, true
+	for &other, i in session.outputs {
+		if !other.used || i == session.slot { continue }
+		app.slot = i
+		app.eq, _ = dsp.preset_parse(other.eq)
+		loaded &= restore_output(&other, i)
+		append(&app.history, Edit{app.eq, app.filter, app.preset})
+		remember_output()
 	}
+	app.slot = clamp(session.slot, 0, OUTPUTS - 1)
+	app.eq = current
+	loaded &= restore_output(&session, app.slot)
+	if session.volume_keys != 0 { for db, i in session.volume_keys { app.volume_keys[i] = clamp(db, -80, 0) } } // files from before have none
 	app.light = session.light
-	app.monitor = session.monitor
-	if app.monitor.cutoff_hz == 0 { app.monitor.cutoff_hz = 650 }
-	if app.monitor.feed_db == 0 { app.monitor.feed_db = -9.5 }
-	if app.monitor.dim_db == 0 { app.monitor.dim_db = DIM_DB }
-	if app.monitor.listen < min(audio.Listen) || app.monitor.listen > max(audio.Listen) { app.monitor.listen = .Stereo }
 	if session.channel >= 0 && session.channel < len(dsp.Channel) { app.channel = dsp.Channel(session.channel) }
 	app.export_without_headroom = session.export_without_headroom
 	app.spectrum, app.route = session.spectrum, session.route
 	set_string(&app.route_back, session.route_back)
 	set_string(&app.preset_dir, session.preset_dir)
-	loaded := true
-	if session.impulse != "" {
-		loaded = load_impulse(session.impulse)
-		if loaded && session.precise {
-			filter := &app.filters[app.filter - 1]
-			set_string(&filter.path, "")
-			filter.precise = true
-			select_filter(app.filter)
-			saved.precise = true
-		} else if !loaded && !session.precise {
-			set_string(&app.impulse_path, session.impulse) // perhaps on a drive that is not connected now
-		}
-	}
 	loaded &= restore_curves(&session)
 	if !loaded {
 		warn("Some files from last time could not be opened. They may have moved.")
 	} else if !app.message_is_warning {
 		set_string(&app.message, "")
 	}
-	if session.preset_name != "" { use_preset(session.preset_name, session.preset_path, {} if session.preset_changed else app.eq) }
 	app.hidden = session.hidden // loading a curve shows it
 	app.graph.card_moved, app.graph.card_at = session.card_moved, session.card_at
 	return session.running

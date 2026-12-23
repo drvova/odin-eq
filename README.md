@@ -56,6 +56,7 @@ The setup is not signed, so Windows may warn about an unknown publisher.
 | All shortcuts | F1 |
 | Bypass | Space |
 | Mute, dim | M, D |
+| Output A, B or C | F2, F3, F4 |
 | Set the volume to a stored level | 1, 2, 3, or the keys above the volume; right-click one to store the present volume |
 | Compare with a reference | **A/B**; choose the reference beside it |
 | Set a knob or slider | Drag; Shift is finer |
@@ -87,6 +88,11 @@ games and calls.
 
 **Convolution** loads mono or stereo WAV impulse responses (16, 24 or 32-bit PCM, 32
 or 64-bit float), converts them to the source rate and shows their response.
+
+**Outputs A, B and C** switch between, say, headphones, a second pair and speakers. Each remembers
+its device, exclusive mode and upsampling, volume, balance, crossfeed, EQ, convolution and undo
+steps. An unused one starts as a copy of the present one. If two share a device and a filter,
+switching has no pause, which also makes them two complete setups for the same headphones.
 
 **Listen** plays everything, a mono mix, only the sides (what differs between the channels),
 or one channel alone. It stays on until you change it, and lights up as a reminder.
