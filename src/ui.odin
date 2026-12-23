@@ -702,7 +702,7 @@ button :: proc(id: Id, r: rl.Rectangle, label: string, on := false, tint := rl.C
 // The single main action of a dialog.
 primary_button :: proc(id: Id, r: rl.Rectangle, label: string, enabled := true) -> bool {
 	if !enabled {
-		rounded(r, fade(theme.muted, 0.12), 7)
+		raised(r, theme.card, 7)
 		text(r, label, theme.faint, .Body, .Center)
 		return false
 	}
