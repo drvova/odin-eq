@@ -136,6 +136,9 @@ UI :: struct {
 	menu_result:   int,
 	menu_result_of: Id,
 
+	frozen:        bool, // drags change nothing, and set `refused` instead
+	refused:       bool,
+
 	tip:           string, // tooltip text for the current frame
 	tip_at:        rl.Vector2,
 	tip_since:     f64, // when the pointer came to rest on something with a tooltip
@@ -525,6 +528,7 @@ drag :: proc(id: Id, hit: rl.Rectangle, value: ^f64, lo, hi, per_pixel: f64, axi
 	if rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT) { travel *= 0.1 }
 	next := clamp(ui.press_value + travel * per_pixel, lo, hi)
 	changed = next != value^
+	if ui.frozen && changed { ui.refused = true; return false }
 	value^ = next
 	return
 }
@@ -631,7 +635,7 @@ number_field :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, format: 
 			if format == .Hertz { next = ui.press_value * math.exp(travel * 0.01) }
 			next = clamp(next, lo, hi)
 			changed = next != value^
-			value^ = next
+			if ui.frozen && changed { ui.refused, changed = true, false } else { value^ = next }
 		} else if rl.IsMouseButtonReleased(.LEFT) {
 			ui.edit = id
 			ui.edit_seen = true

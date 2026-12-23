@@ -256,9 +256,11 @@ draw :: proc() {
 
 	plot := rl.Rectangle{46, TOP + HEADER, main_width - 72, base - TOP - HEADER - 41}
 	before := app.eq
+	ui.frozen, ui.refused = app.locked, false
 	graph(plot)
 	if !app.list_hidden { band_list({main_width, TOP, SIDE, base - TOP}) }
-	if app.locked && app.eq != before {
+	ui.frozen = false
+	if app.locked && (app.eq != before || ui.refused) {
 		app.eq = before
 		if app.selected >= app.eq.count { select_band(-1) }
 		note("Bands are locked. Click the lock above the list to change them.")

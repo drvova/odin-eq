@@ -395,8 +395,10 @@ draw_crosshair :: proc(plot: rl.Rectangle) {
 	}
 	dotted({plot.x, p.y}, {p.x, p.y}, fade(color, 0.7))
 	rl.DrawTriangle({p.x, bottom}, {p.x - 3.5, bottom + 5}, {p.x + 3.5, bottom + 5}, color)
+	drop: f32 = 8 if p.y > bottom - 14 else 0 // below a band that lies on the scale
+	text({clamp(p.x - 40, 0, plot.x + plot.width - 60), bottom + 11 + drop, 80, 20}, format_number(b.freq, .Hertz), color, .Label, .Center)
+	if p.x < plot.x + 14 { return } // the band covers its gain on the scale; the card shows it too
 	rl.DrawTriangle({plot.x, p.y}, {plot.x - 5, p.y - 3.5}, {plot.x - 5, p.y + 3.5}, color)
-	text({clamp(p.x - 40, 0, plot.x + plot.width - 60), bottom + 11, 80, 20}, format_number(b.freq, .Hertz), color, .Label, .Center)
 	gain := format_number(b.gain, .Decibels)
 	text({plot.x - 46, p.y - 10, 37, 20}, gain[:len(gain) - len(" dB")], color, .Label, .Right)
 }
@@ -683,13 +685,19 @@ node_at :: proc(plot: rl.Rectangle, pos: rl.Vector2) -> int {
 @(private="file")
 q_arrow_at :: proc(plot: rl.Rectangle, pos: rl.Vector2) -> (index: int, side: int) {
 	if app.selected < 0 { return -1, 0 }
-	b := app.eq.bands[app.selected]
-	p := node_pos(plot, b)
 	for s in 0 ..< 2 {
-		centre := rl.Vector2{p.x + (f32(Q_ARROW_OFFSET) if s == 1 else -f32(Q_ARROW_OFFSET)), p.y}
-		if rl.Vector2Distance(pos, centre) < 10 { return app.selected, s }
+		centre, inside := q_arrow_pos(plot, s)
+		if inside && rl.Vector2Distance(pos, centre) < 10 { return app.selected, s }
 	}
 	return -1, 0
+}
+
+// An arrow that would lie on the scale beside the plot is left out; the other one does the same.
+@(private="file")
+q_arrow_pos :: proc(plot: rl.Rectangle, side: int) -> (centre: rl.Vector2, inside: bool) {
+	centre = node_pos(plot, app.eq.bands[app.selected])
+	centre.x += Q_ARROW_OFFSET if side == 1 else -Q_ARROW_OFFSET
+	return centre, centre.x > plot.x + 6 && centre.x < plot.x + plot.width - 6
 }
 
 @(private="file")
@@ -717,12 +725,10 @@ draw_nodes :: proc(plot: rl.Rectangle) {
 @(private="file")
 draw_q_arrows :: proc(plot: rl.Rectangle) {
 	if app.selected < 0 { return }
-	b := app.eq.bands[app.selected]
-	p := node_pos(plot, b)
-	color := band_color(b)
+	color := band_color(app.eq.bands[app.selected])
 	for side in 0 ..< 2 {
-		off := f32(Q_ARROW_OFFSET) if side == 1 else -f32(Q_ARROW_OFFSET)
-		c := rl.Vector2{p.x + off, p.y}
+		c, inside := q_arrow_pos(plot, side)
+		if !inside { continue }
 		h := hovered({c.x - 8, c.y - 8, 16, 16}) || (app.graph.q_dragging && ui.active == Id{"q-arrow", side})
 		if h { ui.cursor = .POINTING_HAND }
 		// Chevron pointing outward
@@ -746,6 +752,10 @@ graph_input :: proc(plot, card: rl.Rectangle) {
 				commit_selection(plot)
 				g.selecting = false
 			}
+			return
+		}
+		if ui.frozen && (g.q_dragging || g.dragging) {
+			if rl.Vector2Distance(mouse, g.last_pos) >= 3 { ui.refused = true; ui.cursor = .NOT_ALLOWED }
 			return
 		}
 		if g.q_dragging && app.selected >= 0 {
