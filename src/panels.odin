@@ -565,7 +565,7 @@ chain :: proc(x, top, row1, row2: f32) {
 		highlight(id, area)
 		icon({x + 24, mid}, glyph, theme.accent if on else theme.muted)
 		text_fitted({x + 42, mid - 13, 94, 26}, label)
-		if index == 0 { icon({x + 141, mid}, .Chevron_Up, theme.muted, 14) } // only this row opens a menu
+		if index == 0 { icon({x + 141, mid}, .Chevron_Down, theme.muted, 14) } // only this row opens a menu
 		power = icon_button({"chain-power", index}, {x + 154, mid - 11, 22, 22}, .Power, "Turn off" if on else "Turn on", theme.accent if on else theme.muted, size = 14)
 		return
 	}
@@ -828,7 +828,7 @@ tone_row :: proc(r: rl.Rectangle) {
 	next :: proc(x: ^f32, w: f32, r: rl.Rectangle) { x^ += w + 10; rule(x^, r.y + 12, r.y + r.height - 12); x^ += 10 }
 
 	// Frequency takes the slack.
-	FIXED :: 66 + 120 + 170 + 176 + 130 + 296 + 5 * 20 + 14
+	FIXED :: 66 + 120 + 170 + 176 + 130 + 282 + 5 * 20 + 14
 	sweep := max(r.width - FIXED, 120)
 	explain({x, top, sweep, row + H - top}, "Move the tone to find where a peak or dip begins and ends")
 	number_field({"tone-freq", 0}, {x + sweep / 2 - 42, top, 84, 24}, &t.freq, dsp.FREQ_MIN, dsp.FREQ_MAX, .Hertz, boxed = false)

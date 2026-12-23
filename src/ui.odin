@@ -125,7 +125,7 @@ TRACKING := [Font_Size]f32{.Unit = -0.2, .Small = -0.4, .Label = -0.2, .Body = -
 
 // Codepoints in the Lucide icon font.
 Icon :: enum rune {
-	Speaker = 0xe166, Capture = 0xe118, Chevron_Down = 0xe06d, Chevron_Up = 0xe070,
+	Speaker = 0xe166, Capture = 0xe118, Chevron_Down = 0xe06d,
 	Save = 0xe14d, Refresh = 0xe145, Moon = 0xe11e, Sun = 0xe178, Power = 0xe140, Settings = 0xe154,
 	Minus = 0xe11c, Square = 0xe167, Copy = 0xe09e, Close = 0xe1b2, Undo = 0xe2a1, Redo = 0xe2a0,
 	Trash = 0xe18e, Eye = 0xe0ba, Eye_Off = 0xe0bb, Curves = 0xe60d, List = 0xe106, Plus = 0xe13d,
