@@ -66,6 +66,7 @@ top_bar :: proc(r: rl.Rectangle) {
 	append(&preset_items, ..app.library[:])
 	preset, changed := app.presets[app.preset], preset_changed()
 	label := preset.name if preset.name != "" else "No preset"
+	explain({x - 56, y, field + 56, h}, "Presets: open, save or pick one")
 	choice, opened := dropdown({"preset", 0}, {x - 56, y, field + 56, h}, label, preset_items[:], boxed = true, lead = 64, divider = len(preset_actions))
 	draw_response_thumbnail(thumbnail)
 	if opened { library_refresh() }
@@ -96,6 +97,7 @@ top_bar :: proc(r: rl.Rectangle) {
 
 	@(static, rodata) imports := []string{"Measurement…", "Left and right measurements…", "Headphone to compare…", "Target…", "Preference bounds…", "Convolution…"}
 	load := rl.Rectangle{x, y, 142, h}
+	explain(load, "Load a measurement, a target or other files")
 	picked, _, hot := menu({"import", 0}, load, imports)
 	key(load, lit(theme.field, hot), 7, ui.active == Id{"import", 0})
 	icon({x + 13, mid}, .File_Up, theme.muted)
@@ -119,7 +121,8 @@ top_bar :: proc(r: rl.Rectangle) {
 		area := rl.Rectangle{x, mid - 15, 32, 30}
 		closing := i == 0 && (hovered(area) || ui.active == Id{"window", 0})
 		if closing { rounded(area, theme.danger) }
-		if icon_button({"window", i}, area, glyph, color = rl.WHITE if closing else {}, size = 17 if i == 0 else 14) {
+		tips := [3]string{"Close", "Restore" if window_maximized() else "Maximize", "Minimize"}
+		if icon_button({"window", i}, area, glyph, tips[i], color = rl.WHITE if closing else {}, size = 17 if i == 0 else 14) {
 			switch i {
 			case 0: window_close()
 			case 1: window_toggle_maximized()
@@ -186,6 +189,7 @@ graph_header :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 		if segmented({"editor-ch", index}, r, &selected, labels) { app.channel = channels[selected] }
 	}
 	x := r.x + 21
+	explain({x, y, 130, h}, "Edit the left channel, both or the right")
 	channel_group({x, y, 130, h}, 0, {.Left, .Both, .Right}, {"L", "Linked", "R"})
 	rl.DrawRectangleRec({x + 132, mid, 5, 1}, theme.border)
 	one_side := app.channel == .Left || app.channel == .Right
@@ -193,6 +197,7 @@ graph_header :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 	tip := "Hide the other channel's curves" if both else "Show the other channel's curves too"
 	if icon_button({"other-channel", 0}, {x + 138, mid - 12, 24, 24}, .Eye if both else .Eye_Off, tip, enabled = one_side, size = 15) { app.hidden ~= {.Other_Channel} }
 	rl.DrawRectangleRec({x + 163, mid, 5, 1}, theme.border)
+	explain({x + 170, y, 102, h}, "Edit what both channels share (Mid) or where they differ (Side)")
 	channel_group({x + 170, y, 102, h}, 1, {.Mid, .Side}, {"Mid", "Side"})
 	x += 285
 	if icon_button({"undo", 0}, {x, mid - 14, 28, 28}, .Undo, "Undo (Ctrl+Z)", enabled = app.cursor > 0) { undo() }
@@ -217,6 +222,7 @@ graph_header :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 	@(static, rodata) ranges := []f64{6, 12, 20, 24}
 	labels := make([]string, len(ranges), context.temp_allocator)
 	for v, i in ranges { labels[i] = fmt.tprintf("±%.0f dB", v) }
+	explain({right, y, 84, h}, "How many dB the graph shows")
 	if choice, _ := dropdown({"range", 0}, {right, y, 84, h}, fmt.tprintf("±%.0f dB", app.graph.range_db), labels, boxed = true); choice >= 0 {
 		app.graph.range_db = ranges[choice]
 	}
@@ -299,6 +305,7 @@ legend :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 		x += 25
 		text({x, r.y, 60, r.height}, "Bounds", theme.text if shown(.Bounds) else theme.faint)
 		x += text_width("Bounds") + 10
+		explain({x, r.y, 66, r.height}, "Move the bounds up or down")
 		number_field({"bounds-offset", 0}, {x, r.y, 66, r.height}, &app.bounds_offset, -dsp.GAIN_MAX, dsp.GAIN_MAX, .Decibels)
 		x += 70
 		if icon_button({"bounds-clear", 0}, {x, mid - 11, 22, 22}, .Close, "Remove bounds", size = 14) { unload_bounds() }
@@ -375,6 +382,7 @@ band_list :: proc(r: rl.Rectangle) {
 	key(add, lit(theme.field, hovered(add)), 7, ui.active == Id{"add", 0})
 	icon({add.x + 15, add.y + 15}, .Plus, theme.accent, 14)
 	text({add.x + 30, add.y, 40, 30}, "Add")
+	explain(add, "Add a band. A double-click on the graph adds one there")
 	if clicked({"add", 0}, add) { add_band(1000, 0) }
 
 	sort := rl.Rectangle{add.x - 32, add.y + 1, 28, 28}
@@ -408,6 +416,7 @@ band_list :: proc(r: rl.Rectangle) {
 	for column in ([4]struct { x: f32, label: string }{{53, "CH"}, {130, "Hz"}, {194, "dB"}, {248, "Q"}}) {
 		text({r.x + column.x - 20, r.y + 52, 40, 20}, column.label, theme.muted, .Small, .Center)
 	}
+	explain({r.x + 228, r.y + 52, 40, 20}, Q_TIP)
 
 	overflow := max(0, f32(app.eq.count) * BAND_ROW - list.height)
 	if hovered(list) { app.list_scroll -= rl.GetMouseWheelMove() * BAND_ROW }
@@ -554,6 +563,7 @@ chain :: proc(x, top, row1, row2: f32) {
 	config := app.output_config
 	upsampling := config.factor > 1
 	area, power := row(0, x, row1, {"upsampling", 0}, .Waveform, fmt.tprintf("×%d upsampling", config.factor) if upsampling else "Upsampling", upsampling)
+	explain(area, "Upsampling: play at a higher sample rate, in exclusive mode")
 	current := -1
 	for factor, i in factors { if factor == max(config.factor, 1) { current = i } }
 	choice, _, _ := menu({"upsampling", 0}, area, labels[:], selected = current)
@@ -579,6 +589,7 @@ chain :: proc(x, top, row1, row2: f32) {
 @(private="file")
 shape :: proc(x, y: f32) {
 	mid := y + 59
+	explain({x + 4, y + 15, 100, 86}, "Contrast: raises or lowers bass and treble together")
 	heading(x + 4, y, 100, "CONTRAST", align = .Center)
 	centre := rl.Vector2{x + 54, mid}
 	drag({"contrast-drag", 0}, {centre.x - 34, mid - 20, 68, 40}, &app.eq.contrast, -dsp.CONTRAST_MAX, dsp.CONTRAST_MAX, 0.1)
@@ -601,6 +612,7 @@ shape :: proc(x, y: f32) {
 	for end in ([2]rl.Vector2{bend[0], bend[len(bend) - 1]}) { grip(end, 5, theme.accent, hot, ui.active == Id{"contrast-drag", 0}) }
 	number_field({"contrast", 0}, {x + 10, y + 77, 88, 24}, &app.eq.contrast, -dsp.CONTRAST_MAX, dsp.CONTRAST_MAX, .Decibels, boxed = false)
 
+	explain({x + 104, y + 15, 92, 86}, "Tilt: up for more treble and less bass, down for the reverse")
 	heading(x + 100, y, 100, "TILT", align = .Center)
 	centre.x = x + 150
 	drag({"tilt-drag", 0}, {centre.x - 34, mid - 20, 68, 40}, &app.eq.tilt, -dsp.TILT_MAX, dsp.TILT_MAX, 0.02)
@@ -673,6 +685,7 @@ compare :: proc(x, y, menu_width: f32) {
 
 	menu_x := x + 118
 	@(static, rodata) items := []string{"No EQ", "Current settings"}
+	explain({menu_x, y + 39, menu_width + 6, 26}, "What B plays: no EQ, or a copy of your current settings")
 	choice, _ := dropdown({"reference", 0}, {menu_x, y + 39, menu_width + 6, 26}, c.reference_name if c.reference_name != "" else items[0], items)
 	switch choice {
 	case 0: set_reference({auto_preamp = true}, "")
@@ -681,6 +694,7 @@ compare :: proc(x, y, menu_width: f32) {
 	rl.DrawRectangleRec({menu_x + 6, y + 67, menu_width, 1}, theme.border)
 	match := rl.Rectangle{menu_x + 6, y + 71, 68, 24}
 	checkbox({"match", 0}, match, &c.match, "Match", "Make A and B equally loud, turning both down if one would clip")
+	if c.match { explain({menu_x + menu_width - 62, y + 71, 68 + NUMBER_PAD, 24}, "Extra level for B, on top of the match") }
 	number_field({"offset", 0}, {menu_x + menu_width - 62, y + 71, 68 + NUMBER_PAD, 24}, &c.offset, -12, 12, .Decibels, enabled = c.match, boxed = false, align = .Right)
 }
 
@@ -698,12 +712,15 @@ levels :: proc(x, y, slider: f32) {
 		"Automatic headroom: turns the output down only when it would clip, and holds that level")
 
 	manual := !app.eq.auto_preamp
+	row := value_x + 76 + NUMBER_PAD - (x + 16)
+	explain({x + 16, y + 41, row, 24}, "Trim: the level of the EQ. Lower it to make room for boosts" if manual else "Trim: Auto sets it. Turn Auto off to set it yourself")
 	text({x + 16, y + 41, 60, 24}, "Trim")
 	trim := app.preamp_db
 	changed := ruler({"trim-ruler", 0}, {x + 87, y + 43, slider, 20}, &trim, -24, 12, theme.bands[4], manual)
 	changed |= number_field({"preamp", 0}, {value_x, y + 41, 76 + NUMBER_PAD, 24}, &trim, -60, 12, .Decibels, enabled = manual, boxed = false, align = .Right)
 	if changed { app.eq.preamp = trim }
 
+	explain({x + 16, y + 71, row, 24}, "Volume: how loud EQ plays")
 	text({x + 16, y + 71, 60, 24}, "Volume")
 	wedge({"volume-wedge", 0}, {x + 87, y + 74, slider, 18}, &app.volume_db, -60, 0, theme.accent)
 	number_field({"volume", 0}, {value_x, y + 71, 76 + NUMBER_PAD, 24}, &app.volume_db, -80, 0, .Decibels, boxed = false, align = .Right)
@@ -711,6 +728,7 @@ levels :: proc(x, y, slider: f32) {
 	// Balance
 	centre := rl.Vector2{value_x + 76 + 48, y + 59}
 	balance := &app.monitor.balance_db
+	explain({centre.x - 36, y + 14, 72, 87}, "Balance: up turns the left side down, down turns the right side down")
 	number_field({"balance", 0}, {centre.x - 36, y + 14, 72, 22}, balance, -12, 12, .Decibels, boxed = false)
 	knob({"balance-knob", 0}, centre, 19, balance, -12, 12, 0, .Linear, theme.accent)
 	heading(centre.x - 30, y + 67, 60, "BAL", align = .Center)
@@ -727,7 +745,7 @@ monitor_buttons :: proc(x, y: f32) {
 	icon(centre, .Search, ink)
 	if pressed { toggle_tone_panel() }
 	centre.y = y + 81
-	pressed, ink = circle({"crossfeed", 0}, centre, app.monitor.crossfeed, "Crossfeed")
+	pressed, ink = circle({"crossfeed", 0}, centre, app.monitor.crossfeed, "Crossfeed: lets each ear hear a little of the other side")
 	text({centre.x - 18, centre.y - 18, 36, 36}, "XF", ink, .Label, .Center)
 	if pressed { app.dialog = .Crossfeed }
 
@@ -789,18 +807,21 @@ tone_row :: proc(r: rl.Rectangle) {
 	// Frequency takes the slack.
 	FIXED :: 66 + 120 + 170 + 176 + 130 + 296 + 5 * 20 + 14
 	sweep := max(r.width - FIXED, 120)
+	explain({x, top, sweep, row + H - top}, "Move the tone to find where a peak or dip begins and ends")
 	number_field({"tone-freq", 0}, {x + sweep / 2 - 42, top, 84, 24}, &t.freq, dsp.FREQ_MIN, dsp.FREQ_MAX, .Hertz, boxed = false)
 	tone_slider({x + 6, row, sweep - 12, H})
 	next(&x, sweep, r)
 
 	pink := t.signal != .Sine
 	kind := 1 if pink else 0
+	explain({x, top, 120, row + H - top}, "Sine: one pure tone. Pink: noise")
 	caption(x, top, 120, "Signal")
 	if segmented({"signal", 0}, {x, row, 120, H}, &kind, {"Sine", "Pink"}, theme.tone) { t.signal = .Sine if kind == 0 else .Octave_Noise }
 	next(&x, 120, r)
 
 	// Pink_Noise, Octave_Noise and Third_Octave_Noise follow Sine in this order.
 	bandwidth := int(t.signal) - 1
+	explain({x, top, 170, row + H - top}, "How wide a range the noise covers" if pink else "Only for pink noise")
 	caption(x, top, 170, "Bandwidth")
 	if segmented({"bandwidth", 0}, {x, row, 170, H}, &bandwidth, {"Full", "1 oct", "1/3 oct"}, theme.tone, pink) { t.signal = audio.Signal(bandwidth + 1) }
 	next(&x, 170, r)
@@ -808,10 +829,12 @@ tone_row :: proc(r: rl.Rectangle) {
 	channels := [5]dsp.Channel{.Left, .Both, .Right, .Mid, .Side}
 	channel := 0
 	for c, i in channels { if c == t.channel { channel = i } }
+	explain({x, top, 176, row + H - top}, "Where the tone plays: left, both, right, mid or side")
 	caption(x, top, 176, "Channel")
 	if segmented({"tone-channel", 0}, {x, row, 176, H}, &channel, {"L", "Both", "R", "M", "S"}, theme.tone) { t.channel = channels[channel] }
 	next(&x, 176, r)
 
+	explain({x, top, 130, row + H - top}, "How loud the tone is")
 	text({x, top, 50, 24}, "Level", theme.muted)
 	number_field({"tone-level", 0}, {x + 50, top, 80 + NUMBER_PAD, 24}, &t.level_db, -80, -6, .Decibels, boxed = false, align = .Right)
 	wedge({"tone-wedge", 0}, {x + 4, row + 6, 122, 18}, &t.level_db, -80, -6, theme.tone)

@@ -243,6 +243,8 @@ level_at :: proc(side: int, freq: f64) -> (before, after: f64) {
 	return
 }
 
+Q_TIP :: "Q: how narrow the band is, or how steep a shelf is"
+
 // The selected band's editor, floating over the plot.
 @(private="file")
 band_card :: proc(r: rl.Rectangle, i: int) {
@@ -266,7 +268,10 @@ band_card :: proc(r: rl.Rectangle, i: int) {
 	chosen := 0
 	for type, j in kinds { if b.type == type { chosen = j } }
 	cells := even_cells(types, len(kinds))
-	if pressed, _ := switch_cells({"card-type", 0}, types, cells, chosen, color); pressed >= 0 { b.type = kinds[pressed] }
+	picked, over := switch_cells({"card-type", 0}, types, cells, chosen, color)
+	if picked >= 0 { b.type = kinds[picked] }
+	@(static, rodata) kind_names := [3]string{"Low shelf", "Peak", "High shelf"}
+	if over >= 0 { tooltip(kind_names[over]) }
 	for type, j in kinds {
 		cell, on := cells[j], b.type == type
 		shape := inset(cell, 11.5, 8)
@@ -280,6 +285,8 @@ band_card :: proc(r: rl.Rectangle, i: int) {
 	cells = even_cells(row, len(channels))
 	pressed, hot := switch_cells({"card-channel", 0}, row, cells, chosen, color)
 	if pressed >= 0 { b.channel = channels[pressed] }
+	@(static, rodata) channel_tips := [5]string{"Both channels", "Left only", "Right only", "Mid: what both channels share", "Side: where the channels differ"}
+	if hot >= 0 { tooltip(channel_tips[hot]) }
 	for channel, j in channels {
 		cell := cells[j]
 		tint := color if b.channel == channel else (theme.text if hot == j else theme.muted)
@@ -287,9 +294,11 @@ band_card :: proc(r: rl.Rectangle, i: int) {
 	}
 	rule(r.x + 149, r.y + 12, r.y + 109)
 
+	@(static, rodata) tips := [3]string{"Where the band works", "How much the band boosts or cuts", Q_TIP}
 	for label, j in ([3]string{"FREQ", "GAIN", "Q"}) {
 		box := rl.Rectangle{r.x + 161 + f32(j) * 95.5, r.y + 84, 88, 25}
 		centre := rl.Vector2{box.x + 44, r.y + 54}
+		explain({box.x, r.y + 8, box.width, 101}, tips[j])
 		text({box.x, r.y + 8, box.width, 20}, label, theme.muted, .Label, .Center)
 		switch j {
 		case 0:
@@ -334,6 +343,7 @@ group_card :: proc(r: rl.Rectangle) {
 	for i in 0 ..< app.eq.count { if app.multi[i] { largest = max(largest, abs(g.base_gains[i])) } }
 	most := min(200, 100 * dsp.GAIN_MAX / max(largest, 0.01))
 	box := rl.Rectangle{r.x + r.width - 108, r.y + 84, 88, 25}
+	explain({box.x, r.y + 8, box.width, 101}, "Scales the gain of all selected bands together")
 	text({box.x, r.y + 8, box.width, 20}, "STRENGTH", theme.muted, .Label, .Center)
 	changed := knob(KNOB, {box.x + 44, r.y + 54}, 22, &g.strength, 0, most, 0, .Linear, theme.accent)
 	changed |= number_field(FIELD, box, &g.strength, 0, most, .Percent)

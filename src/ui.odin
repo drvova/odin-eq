@@ -672,11 +672,14 @@ round_button :: proc(id: Id, centre: rl.Vector2, radius: f32, on: bool, tint: rl
 // Explains the control whose area was the last to pass `hovered`.
 tooltip :: proc(s: string) { ui.tip, ui.tip_at = s, ui.pointed }
 
+// A tip for a whole group. Called before its controls, so that their own tips replace it.
+explain :: proc(area: rl.Rectangle, s: string) { if hovered(area) { tooltip(s) } }
+
 @(private="file")
 draw_tooltip :: proc() {
 	DELAY :: 0.45
 	GRACE :: 0.3 // moving on to the next control this soon needs no new delay
-	if ui.tip == "" { return }
+	if ui.tip == "" || ui_typing() { return }
 	now := rl.GetTime()
 	if now - ui.tip_seen > GRACE { ui.tip_since = now }
 	ui.tip_seen = now
