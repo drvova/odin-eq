@@ -764,8 +764,8 @@ compare :: proc(x, y, menu_width: f32) {
 	rl.DrawRectangleRec({menu_x + 6, y + 73, menu_width, 1}, theme.border)
 	match := rl.Rectangle{menu_x + 6, y + 76, 70, 24}
 	small_switch({"match", 0}, match, &c.match, "Match", "Make A and B equally loud, turning both down if one would clip. Not used for Change only")
-	if c.match { explain({menu_x + menu_width - 62, y + 76, 68 + NUMBER_PAD, 24}, "Extra level for B, on top of the match") }
-	number_field({"offset", 0}, {menu_x + menu_width - 62, y + 76, 68 + NUMBER_PAD, 24}, &c.offset, -12, 12, .Decibels, enabled = c.match, boxed = false, align = .Right)
+	if c.match { explain({menu_x + menu_width - 46, y + 76, 52 + NUMBER_PAD, 24}, "Extra level for B, on top of the match") }
+	number_field({"offset", 0}, {menu_x + menu_width - 46, y + 76, 52 + NUMBER_PAD, 24}, &c.offset, -12, 12, .Decibels, enabled = c.match, boxed = false, align = .Right)
 }
 
 @(private="file")
@@ -786,25 +786,29 @@ levels :: proc(x, y, slider: f32) {
 	}
 	small_switch({"ahr", 0}, ahr, &app.monitor.headroom, label, tip)
 
+	// Clear of the handle at the end of its slider.
+	VALUE :: 70 + NUMBER_PAD
+	field_x := value_x + 6
+
 	manual := !app.eq.auto_preamp
 	row := value_x + 76 + NUMBER_PAD - (x + 16)
 	explain({x + 16, y + 47, row, 24}, "Trim: the level of the EQ. Lower it to make room for boosts" if manual else "Trim: Auto sets it. Turn Auto off to set it yourself")
 	text({x + 16, y + 47, 60, 24}, "Trim")
 	trim := app.preamp_db
 	changed := ruler({"trim-ruler", 0}, {x + 87, y + 49, slider, 20}, &trim, -24, 12, theme.bands[4], manual)
-	changed |= number_field({"preamp", 0}, {value_x, y + 47, 76 + NUMBER_PAD, 24}, &trim, -60, 12, .Decibels, enabled = manual, boxed = false, align = .Right)
+	changed |= number_field({"preamp", 0}, {field_x, y + 47, VALUE, 24}, &trim, -60, 12, .Decibels, enabled = manual, boxed = false, align = .Right)
 	if changed { app.eq.preamp = trim }
 
 	explain({x + 16, y + 76, row, 24}, "Volume: how loud EQ plays")
 	text({x + 16, y + 76, 60, 24}, "Volume")
 	wedge({"volume-wedge", 0}, {x + 87, y + 79, slider, 18}, &app.volume_db, -60, 0, theme.accent)
-	number_field({"volume", 0}, {value_x, y + 76, 76 + NUMBER_PAD, 24}, &app.volume_db, -80, 0, .Decibels, boxed = false, align = .Right)
+	number_field({"volume", 0}, {field_x, y + 76, VALUE, 24}, &app.volume_db, -80, 0, .Decibels, boxed = false, align = .Right)
 
 	// Balance
-	centre := rl.Vector2{value_x + 76 + 48, y + 65}
+	centre := rl.Vector2{value_x + 118, y + 65}
 	balance := &app.monitor.balance_db
-	explain({centre.x - 36, y + 9, 72, 99}, "Balance: up turns the left side down, down turns the right side down")
-	number_field({"balance", 0}, {centre.x - 36, y + 9, 72, 22}, balance, -12, 12, .Decibels, boxed = false)
+	explain({centre.x - 32, y + 9, 64, 99}, "Balance: up turns the left side down, down turns the right side down")
+	number_field({"balance", 0}, {centre.x - 32, y + 9, 64, 22}, balance, -12, 12, .Decibels, boxed = false)
 	knob({"balance-knob", 0}, centre, 19, balance, -12, 12, 0, .Linear, theme.accent)
 	heading(centre.x - 30, y + 78, 60, "BAL", align = .Center)
 }

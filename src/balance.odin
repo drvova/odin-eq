@@ -73,7 +73,7 @@ draw_balance_dialog :: proc(w, h: f32) {
 	explain({x, y, width, 28}, "The volume of EQ itself")
 	text({x, y, 70, 28}, "Volume", theme.muted)
 	wedge({"balance-volume", 0}, {x + 78, y + 5, 230, 18}, &app.volume_db, -60, 0, theme.accent)
-	number_field({"balance-volume-value", 0}, {x + 316, y + 2, 76, 24}, &app.volume_db, -80, 0, .Decibels, boxed = false, align = .Right)
+	number_field({"balance-volume-value", 0}, {x + 318, y + 2, 74, 24}, &app.volume_db, -80, 0, .Decibels, boxed = false, align = .Right)
 	if button({"balance-pause", 0}, {x + width - 84, y - 1, 84, 30}, "Play" if balance.paused else "Pause") { balance.paused = !balance.paused }
 
 	y = r.y + r.height - 52

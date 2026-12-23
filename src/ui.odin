@@ -1146,7 +1146,7 @@ number_field :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, format: 
 		ui.edit_seen = true
 		rounded(r, theme.field)
 		outline(r, theme.accent, 6, 1.5)
-		return edit_text(r, value, lo, hi)
+		return edit_text(r, inner, align, value, lo, hi)
 	}
 
 	hot := hovered(r)
@@ -1268,7 +1268,7 @@ text_input :: proc(r: rl.Rectangle, input: ^Text_Input, hint: string) -> (change
 }
 
 @(private="file")
-edit_text :: proc(r: rl.Rectangle, value: ^f64, lo, hi: f64) -> (changed: bool) {
+edit_text :: proc(r, inner: rl.Rectangle, align: Align, value: ^f64, lo, hi: f64) -> (changed: bool) {
 	for ch := rl.GetCharPressed(); ch != 0; ch = rl.GetCharPressed() {
 		if !strings.contains_rune("0123456789.,-+kK", ch) { continue }
 		if ui.edit_fresh { ui.edit_len = 0; ui.edit_fresh = false }
@@ -1284,13 +1284,18 @@ edit_text :: proc(r: rl.Rectangle, value: ^f64, lo, hi: f64) -> (changed: bool) 
 
 	content := string(ui.edit_buffer[:ui.edit_len])
 	width := text_width(content)
-	left := r.x + (r.width - width) / 2
+	left := inner.x // where the number stands when it is not edited
+	switch align {
+	case .Left:
+	case .Center: left += (inner.width - width) / 2
+	case .Right:  left += inner.width - width
+	}
 	if ui.edit_fresh && ui.edit_len > 0 {
 		rl.DrawRectangleRec({left - 2, r.y + 5, width + 4, r.height - 10}, fade(theme.accent, 0.3))
 	} else if int(rl.GetTime() * 2) % 2 == 0 {
 		rl.DrawRectangleRec({left + width + 1, r.y + 6, 1.5, r.height - 12}, theme.accent)
 	}
-	text(r, content, theme.text, .Body, .Center)
+	text(inner, content, theme.text, .Body, align)
 
 	if rl.IsKeyPressed(.ESCAPE) { ui.edit = {}; return false }
 	outside := rl.IsMouseButtonPressed(.LEFT) && !rl.CheckCollisionPointRec(rl.GetMousePosition(), r)
