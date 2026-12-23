@@ -6,6 +6,7 @@ import "core:os"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
+import win "core:sys/windows"
 import rl "vendor:raylib"
 import "vendor:raylib/rlgl"
 import tt "vendor:stb/truetype"
@@ -156,6 +157,13 @@ UI :: struct {
 	frozen:        bool, // drags change nothing, and set `refused` instead
 	refused:       bool,
 
+	// How far each of these has opened, from 0 to 1; see glide.
+	shown:         struct { tone, list, scrim, dialog, card, menu: f32 },
+	still:         bool, // no motion: everything opens at once
+	dialog:        Dialog, // the one on screen, also while it closes
+	emerging:      bool,
+	fader:         rl.Shader,
+
 	tip:           string, // tooltip text for the current frame
 	tip_at:        rl.Rectangle, // the control it belongs to
 	pointed:       rl.Rectangle, // the last area that `hovered` found under the pointer
@@ -172,6 +180,7 @@ ui_begin :: proc() {
 	// physical size.
 	scale := max(rl.GetWindowScaleDPI().x, 1)
 	if scale != ui.font_scale || ui.fonts_stale { load_fonts(scale) }
+	ui.still = ui.width == 0 || !motion_wanted() // what is open at the start does not slide in
 	ui.width, ui.height = f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
 	ui.cursor = .DEFAULT
 	ui.edit_seen = false
@@ -186,6 +195,55 @@ ui_end :: proc() {
 	if ui.menu_open && !ui.menu_seen { ui.menu_open = false }
 	if !ui.edit_seen { ui.edit = {} }
 	rl.SetMouseCursor(ui.cursor)
+}
+
+// Whether Windows has "Animation effects" on.
+@(private="file")
+motion_wanted :: proc() -> bool {
+	SPI_GETCLIENTAREAANIMATION :: 0x1042
+	on: win.BOOL = true
+	win.SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0)
+	return bool(on)
+}
+
+// Moves `t` toward 1 while `open` and toward 0 otherwise, quickly at first and then slower.
+// It can turn around at any point.
+glide :: proc(t: ^f32, open: bool) {
+	SECONDS :: 0.05 // to cover two thirds of the way
+	goal: f32 = 1 if open else 0
+	t^ += (goal - t^) * (1 - math.exp(-min(rl.GetFrameTime(), 1.0 / 30) / SECONDS))
+	if ui.still || abs(goal - t^) < 0.004 { t^ = goal }
+}
+
+// Fades everything drawn in the rest of the scope by `t`, and scales it about `centre`
+// from `from` to its full size. Not to be nested.
+@(deferred_none=emerge_end)
+emerge :: proc(t: f32, centre := rl.Vector2{}, from: f32 = 1) {
+	FADER :: `#version 330
+in vec2 fragTexCoord;
+in vec4 fragColor;
+out vec4 finalColor;
+uniform sampler2D texture0;
+uniform float opacity;
+void main() { finalColor = texture(texture0, fragTexCoord) * fragColor * vec4(1.0, 1.0, 1.0, opacity); }`
+	if t >= 1 { return }
+	if ui.fader.id == 0 { ui.fader = rl.LoadShaderFromMemory(nil, FADER) }
+	ui.emerging = true
+	rl.BeginShaderMode(ui.fader) // first, because it draws what came before
+	opacity := t
+	rl.SetShaderValue(ui.fader, rl.GetShaderLocation(ui.fader, "opacity"), &opacity, .FLOAT)
+	scale := from + (1 - from) * t
+	rlgl.PushMatrix()
+	rlgl.Translatef(centre.x * (1 - scale), centre.y * (1 - scale), 0)
+	rlgl.Scalef(scale, scale, 1)
+}
+
+@(private="file")
+emerge_end :: proc() {
+	if !ui.emerging { return }
+	ui.emerging = false
+	rlgl.PopMatrix()
+	rl.EndShaderMode()
 }
 
 ui_typing :: proc() -> bool { return ui.edit != {} }
@@ -692,6 +750,7 @@ draw_tooltip :: proc() {
 	r := rl.Rectangle{at.x + (at.width - w) / 2, at.y + at.height + GAP, w, HEIGHT}
 	r.x = snap(clamp(r.x, 4, ui.width - 4 - w))
 	if r.y + r.height > ui.height - 4 { r.y = at.y - GAP - HEIGHT }
+	emerge(1 if ui.still else f32(min((now - ui.tip_since - DELAY) / 0.12, 1)))
 	shadow(r, 6)
 	raised(r, theme.card, 6)
 	outline(r, theme.border, 6)
@@ -1081,6 +1140,7 @@ menu :: proc(id: Id, r: rl.Rectangle, items: []string, right_align := false, sel
 	if clicked(id, r) {
 		ui.menu_open = true
 		ui.menu_scroll = 0
+		ui.shown.menu = 0
 		opened = true
 		ui.menu.owner = id
 	}
@@ -1127,7 +1187,10 @@ menu_draw :: proc() {
 	below, above := ui.height - r.y - 4, a.y - 8
 	overflow := max(r.height - max(below, above), 0)
 	r.height -= overflow
-	if r.height > below { r.y = a.y - 4 - r.height }
+	glide(&ui.shown.menu, true)
+	slide := 8 * (1 - ui.shown.menu) // away from its button
+	if r.height > below { r.y = a.y - 4 - r.height + slide } else { r.y -= slide }
+	emerge(ui.shown.menu)
 	ui.menu_scroll = clamp(ui.menu_scroll - rl.GetMouseWheelMove() * ROW * 2, 0, overflow)
 	shadow(r, 9)
 	rounded(r, theme.card, 9)
@@ -1170,9 +1233,18 @@ shadow :: proc(r: rl.Rectangle, radius: f32) {
 
 // ---- Dialogs ----
 
+// The open dialog, or the last one on its way out, which takes no input any more.
 draw_dialog :: proc(w, h: f32) {
-	rl.DrawRectangleRec({0, 0, w, h}, fade(theme.bg, 0.6))
-	switch app.dialog {
+	open, shown := app.dialog != .None, &ui.shown
+	if open && ui.dialog != app.dialog { ui.dialog, shown.dialog = app.dialog, 0 }
+	glide(&shown.scrim, open)
+	glide(&shown.dialog, open)
+	if shown.scrim == 0 { ui.dialog = .None; return }
+	rl.DrawRectangleRec({0, 0, w, h}, fade(theme.bg, 0.6 * shown.scrim))
+	ui.blocked = !open
+	defer ui.blocked = false
+	emerge(shown.dialog, {w / 2, h / 2}, 0.95)
+	switch ui.dialog {
 	case .None:
 	case .Auto_EQ:        draw_auto_eq_dialog(w, h)
 	case .Crossfeed:      draw_crossfeed_dialog(w, h)

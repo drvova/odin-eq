@@ -249,19 +249,27 @@ draw :: proc() {
 	rl.BeginDrawing()
 	rl.ClearBackground(theme.bar)
 	ui_begin()
-	ui.blocked = app.dialog != .None
+	modal := app.dialog != .None
+	ui.blocked = modal
 	app.pointed, app.pointed_now = app.pointed_now, -1
 	w, h := ui.width, ui.height
-	main_width := w if app.list_hidden else w - SIDE
-	base := h - DOCK - STATUS
-	if app.tone_open { base -= TONE_HEIGHT }
+	shown := &ui.shown
+	glide(&shown.tone, app.tone_open)
+	glide(&shown.list, !app.list_hidden)
+	main_width := w - snap(SIDE * shown.list)
+	tone_height := snap(TONE_HEIGHT * shown.tone)
+	base := h - DOCK - STATUS - tone_height
 
-	display({GAP, TOP, main_width - GAP - (GAP if app.list_hidden else GAP / 2), base - TOP - GAP / 2})
+	display({GAP, TOP, main_width - GAP * (2 - shown.list / 2), base - TOP - GAP / 2})
 	plot := rl.Rectangle{54, TOP + HEADER, main_width - 80, base - TOP - HEADER - 41}
 	before := app.eq
 	ui.frozen, ui.refused = app.locked, false
 	graph(plot)
-	if !app.list_hidden { band_list({main_width, TOP, SIDE, base - TOP}) }
+	if shown.list > 0 {
+		ui.blocked = modal || shown.list < 1 // nothing can be hit while it moves
+		band_list({main_width, TOP, SIDE, base - TOP})
+		ui.blocked = modal
+	}
 	ui.frozen = false
 	if app.locked && (app.eq != before || ui.refused) {
 		app.eq = before
@@ -269,12 +277,19 @@ draw :: proc() {
 		note("Bands are locked. Click the lock above the list to change them.")
 	}
 	graph_header({0, TOP, main_width, HEADER}, plot)
-	if app.tone_open { tone_row({0, base, w, TONE_HEIGHT}) }
+	if tone_height > 0 {
+		// It rises from behind the dock.
+		ui.blocked = modal || shown.tone < 1
+		if shown.tone < 1 { rl.BeginScissorMode(0, i32(base), i32(w), i32(tone_height)) }
+		tone_row({0, base, w, TONE_HEIGHT})
+		if shown.tone < 1 { rl.EndScissorMode() }
+		ui.blocked = modal
+	}
 	bottom_dock({0, h - DOCK - STATUS, w, DOCK})
 	status_bar({0, h - STATUS, w, STATUS})
 	top_bar({0, 0, w, TOP})
 	ui.blocked = false
-	if app.dialog != .None { draw_dialog(w, h) }
+	draw_dialog(w, h)
 	ui_end()
 	rl.EndDrawing()
 }

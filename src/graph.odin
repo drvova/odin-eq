@@ -135,7 +135,10 @@ graph :: proc(plot: rl.Rectangle) {
 	draw_crosshair(plot)
 	draw_nodes(plot)
 	draw_q_arrows(plot)
-	if card = card_area(plot); card != {} {
+	card = card_area(plot)
+	if card == {} { ui.shown.card = 0 } else {
+		glide(&ui.shown.card, true)
+		emerge(ui.shown.card, {card.x + card.width / 2, card.y + card.height / 2}, 0.95)
 		if group_size() > 1 { group_card(card) } else { band_card(card, app.selected) }
 		move_card(plot, card)
 	}
