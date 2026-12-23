@@ -18,6 +18,10 @@ handle :: proc() -> win.HWND { return win.HWND(rl.GetWindowHandle()) }
 window_init_frame :: proc() {
 	hwnd := handle()
 	original_proc = transmute(win.WNDPROC)win.SetWindowLongPtrW(hwnd, win.GWLP_WNDPROC, transmute(win.LONG_PTR)win.WNDPROC(frame_proc))
+	dpi := win.GetDpiForWindow(hwnd)
+	for metric, kind in ([2]i32{win.SM_CXSMICON, win.SM_CXICON}) { // the title bar's, then the taskbar's
+		win.SendMessageW(hwnd, win.WM_SETICON, win.WPARAM(kind), win.LPARAM(uintptr(logo_icon(win.GetSystemMetricsForDpi(metric, dpi)))))
+	}
 	margins := win.MARGINS{0, 0, 1, 0} // a non-empty frame keeps the window shadow
 	win.DwmExtendFrameIntoClientArea(hwnd, &margins)
 	// The size asked for at the start can be larger than a small or strongly scaled screen.

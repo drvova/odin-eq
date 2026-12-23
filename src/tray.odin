@@ -36,7 +36,7 @@ tray_init :: proc() {
 		uID              = 1,
 		uFlags           = win.NIF_MESSAGE | win.NIF_ICON | win.NIF_TIP,
 		uCallbackMessage = TRAY_MESSAGE,
-		hIcon            = tray_icon(),
+		hIcon            = logo_icon(win.GetSystemMetricsForDpi(win.SM_CXSMICON, win.GetDpiForWindow(window))),
 	}
 	copy(tray.icon.szTip[:], win.utf8_to_utf16("Odin EQ", context.temp_allocator))
 	win.SetWindowSubclass(window, tray_window_proc, 1, 0)
@@ -116,6 +116,7 @@ tray_menu :: proc(window: win.HWND) {
 	menu := win.CreatePopupMenu()
 	defer win.DestroyMenu(menu) // and its submenus
 	item(menu, int(Tray_Command.Show), "Show EQ")
+	win.SetMenuDefaultItem(menu, u32(Tray_Command.Show), 0) // bold, as it is what a click on the icon does
 	win.AppendMenuW(menu, win.MF_SEPARATOR, 0, nil)
 	win.AppendMenuW(menu, win.MF_POPUP, win.UINT_PTR(uintptr(outputs)), "Play to")
 	win.AppendMenuW(menu, win.MF_POPUP | (win.MF_GRAYED if len(app.library) == 0 else 0), win.UINT_PTR(uintptr(presets)), "Preset")
@@ -129,25 +130,6 @@ tray_menu :: proc(window: win.HWND) {
 	win.SetForegroundWindow(window) // or the menu would stay open after a click elsewhere
 	choice := win.TrackPopupMenu(menu, win.TPM_RETURNCMD | win.TPM_NONOTIFY | win.TPM_RIGHTBUTTON, at.x, at.y, 0, window, nil)
 	if choice != 0 { tray.command = int(choice) }
-}
-
-// Three faders, drawn here so the program needs no resource file.
-@(private="file")
-tray_icon :: proc() -> win.HICON {
-	SIZE :: 32
-	mask: [SIZE * SIZE / 8]u8
-	pixels: [SIZE * SIZE][4]u8 // BGRA
-	for knob, i in ([3]int{20, 9, 15}) {
-		centre := 6 + i * 10
-		for y in 2 ..< SIZE - 2 {
-			for x in centre - 4 ..= centre + 3 {
-				on_knob := abs(y - knob) <= 3
-				on_track := x == centre - 1 || x == centre
-				if on_knob { pixels[y * SIZE + x] = {190, 214, 104, 255} } else if on_track { pixels[y * SIZE + x] = {168, 154, 146, 255} }
-			}
-		}
-	}
-	return win.CreateIcon(nil, SIZE, SIZE, 1, 32, (^win.BYTE)(&mask[0]), (^win.BYTE)(&pixels[0][0]))
 }
 
 // ---- Devices that are held by another app or missing ----
