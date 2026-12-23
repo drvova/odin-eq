@@ -539,6 +539,7 @@ wedge :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, tint: rl.Color)
 		rl.DrawRectangleRec({r.x + x, r.y + r.height - h, 1.6, h}, tint if x <= t * r.width else theme.border)
 	}
 	thumb := rl.Rectangle{snap(r.x + t * r.width - 3), r.y - 2, 7, r.height + 4}
+	if hovered(inset(r, -6, -4)) || ui.active == id { rounded(inset(thumb, -3, -3), fade(tint, 0.3), 5) }
 	rounded(thumb, theme.dock, 2)
 	outline(thumb, theme.text, 2, 1.6)
 	return changed
@@ -557,6 +558,7 @@ ruler :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, tint: rl.Color,
 	}
 	x := snap(r.x + r.width * f32(clamp((value^ - lo) / (hi - lo), 0, 1)))
 	flag := tint if enabled else theme.muted
+	if enabled && (hovered(inset(r, -6, -4)) || ui.active == id) { rounded({x - 6, r.y - 3, 12, r.height + 6}, fade(tint, 0.25), 4) }
 	rl.DrawRectangleRec({x - 1, r.y, 2, r.height}, flag)
 	rounded({x - 4, r.y - 1, 8, 6}, flag, 1.5)
 	return

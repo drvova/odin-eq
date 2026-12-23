@@ -63,6 +63,8 @@ App :: struct {
 
 	eq:              dsp.State,
 	selected:        int, // band index or -1
+	pointed:         int, // the band under the pointer in the last frame, on the graph or in the list, or -1
+	pointed_now:     int, // the same for this frame, so far
 	multi:           [dsp.MAX_BANDS]bool, // additional selection for group edits
 	channel:         dsp.Channel, // editor channel (Both / Left / Right / Mid / Side)
 	bypass:          bool,
@@ -166,6 +168,7 @@ main :: proc() {
 	rl.SetExitKey(.KEY_NULL)
 
 	app.selected = -1
+	app.pointed, app.pointed_now = -1, -1
 	app.graph.range_db = 20
 	app.graph.all_curves = true
 	app.fit_limit, app.fit_bands = 6, 8
@@ -245,6 +248,7 @@ draw :: proc() {
 	rl.ClearBackground(theme.bg)
 	ui_begin()
 	ui.blocked = app.dialog != .None
+	app.pointed, app.pointed_now = app.pointed_now, -1
 	w, h := ui.width, ui.height
 	main_width := w if app.list_hidden else w - SIDE
 	base := h - DOCK - STATUS
@@ -607,8 +611,9 @@ warn :: proc(format: string, args: ..any) {
 }
 
 // Colour from the band's stable slot, so dragging bands keeps each its colour.
+// A band that is off is grey.
 band_color :: proc(b: dsp.Band) -> rl.Color {
-	return theme.bands[b.slot % len(theme.bands)]
+	return theme.bands[b.slot % len(theme.bands)] if b.enabled else theme.faint
 }
 
 // Appends every band of `other` (channel-respecting) after the current ones.

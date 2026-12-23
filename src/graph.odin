@@ -506,7 +506,7 @@ draw_curves :: proc(plot: rl.Rectangle) {
 		selected := bi == app.selected
 		if !selected && (!app.graph.all_curves || !b.enabled) { continue }
 		if (b.channel == .Left && !side_shown(0)) || (b.channel == .Right && !side_shown(1)) { continue }
-		color := band_color(b) if b.enabled else theme.faint
+		color := band_color(b)
 		for db, i in filter_curve(&current_curves, b.slot, band_coeffs(b, fs), count, fs) {
 			x, _ := at(plot, i, count)
 			points[i] = {x, graph_y(plot, f64(db))}
@@ -697,14 +697,14 @@ draw_nodes :: proc(plot: rl.Rectangle) {
 	draw :: proc(plot: rl.Rectangle, i: int) {
 		b := app.eq.bands[i]
 		p := node_pos(plot, b)
-		color := band_color(b) if b.enabled else theme.faint
+		color := band_color(b)
 		if i == app.selected {
 			rl.DrawCircleV(p, SELECTED_RADIUS + 5, fade(color, 0.28))
 			rl.DrawRing(p, SELECTED_RADIUS + 4, SELECTED_RADIUS + 5, 0, 360, 48, fade(color, 0.8))
 			rl.DrawCircleV(p, SELECTED_RADIUS + 1.5, theme.bg)
 			rl.DrawCircleV(p, SELECTED_RADIUS, color)
 		} else {
-			if app.multi[i] { rl.DrawCircleV(p, NODE_RADIUS + 4, fade(color, 0.35)) }
+			if app.multi[i] { rl.DrawCircleV(p, NODE_RADIUS + 4, fade(color, 0.35)) } else if i == app.pointed { rl.DrawCircleV(p, NODE_RADIUS + 4, fade(color, 0.25)) }
 			rl.DrawCircleV(p, NODE_RADIUS, color)
 			rl.DrawCircleV(p, NODE_RADIUS - 1.6, theme.bg)
 		}
@@ -771,6 +771,7 @@ graph_input :: proc(plot, card: rl.Rectangle) {
 	node := node_at(plot, mouse)
 	q_index, q_side := q_arrow_at(plot, mouse)
 	if node >= 0 || q_index >= 0 { ui.cursor = .POINTING_HAND }
+	if node >= 0 { app.pointed_now = node }
 
 	if wheel := rl.GetMouseWheelMove(); wheel != 0 {
 		target := node if node >= 0 else app.selected

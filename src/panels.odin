@@ -429,15 +429,16 @@ band_list :: proc(r: rl.Rectangle) {
 @(private="file")
 band_row :: proc(r: rl.Rectangle, i: int) -> (remove: bool) {
 	b := &app.eq.bands[i]
-	color := band_color(b^) if b.enabled else theme.faint
+	color := band_color(b^)
 	hot := hovered(r)
+	if hot { app.pointed_now = i }
 	selected := i == app.selected || app.multi[i]
 	if selected {
 		rounded(r, fade(color, 0.12), 6)
 		outline(r, fade(color, 0.28), 6)
 		rounded({r.x + 1, r.y + 6, 2.5, r.height - 12}, color, 1)
 	} else {
-		if hot { rounded(r, fade(theme.muted, 0.07), 6) }
+		if hot || i == app.pointed { rounded(r, fade(theme.muted, 0.07), 6) }
 		next := i + 1
 		if next < app.eq.count && next != app.selected && !app.multi[next] {
 			rl.DrawRectangleRec({r.x + 8, r.y + r.height - 1, r.width - 14, 1}, fade(theme.line, 0.8))
@@ -465,9 +466,10 @@ band_row :: proc(r: rl.Rectangle, i: int) -> (remove: bool) {
 	rl.DrawRectangleRec({type.x + 2, mid, type.width - 4, 1}, theme.border)
 	draw_filter_shape(inset(type, 2, 0), b.type, 5 if b.gain >= 0 else -5, b.q, color, 1.5)
 
-	if number_field({"band-freq", i}, {left + 96, y, 68, h}, &b.freq, dsp.FREQ_MIN, dsp.FREQ_MAX, .Hertz, boxed = false) { select_band(i) }
-	if number_field({"band-gain", i}, {left + 165, y, 58, h}, &b.gain, -dsp.GAIN_MAX, dsp.GAIN_MAX, .Decibels, boxed = false) { select_band(i) }
-	if number_field({"band-q", i}, {left + 226, y, 44, h}, &b.q, dsp.Q_MIN, dsp.Q_MAX, .Plain, theme.muted, boxed = false) { select_band(i) }
+	number := theme.text if b.enabled else theme.faint
+	if number_field({"band-freq", i}, {left + 96, y, 68, h}, &b.freq, dsp.FREQ_MIN, dsp.FREQ_MAX, .Hertz, number, boxed = false) { select_band(i) }
+	if number_field({"band-gain", i}, {left + 165, y, 58, h}, &b.gain, -dsp.GAIN_MAX, dsp.GAIN_MAX, .Decibels, number, boxed = false) { select_band(i) }
+	if number_field({"band-q", i}, {left + 226, y, 44, h}, &b.q, dsp.Q_MIN, dsp.Q_MAX, .Plain, theme.muted if b.enabled else theme.faint, boxed = false) { select_band(i) }
 
 	if icon_button({"band-on", i}, {left + 270, mid - 11, 20, 22}, .Power, "Turn off" if b.enabled else "Turn on", color if selected else (theme.muted if b.enabled else fade(theme.faint, 0.6)), size = 13) {
 		b.enabled = !b.enabled
