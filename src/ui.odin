@@ -572,12 +572,28 @@ gradient :: proc(area: rl.Rectangle, outer: []rl.Vector2, face: [2]rl.Color) {
 	rlgl.SetTexture(0)
 }
 
+// Shows which part of a list is in view; `overflow` is how much of it is not.
+scroll_mark :: proc(x, y, height, overflow, scroll: f32) {
+	length := height * height / (height + overflow)
+	rounded({x, y + (height - length) * scroll / overflow, 3, length}, fade(theme.muted, 0.5), 1.5)
+}
+
 // The gap between the modules of the window.
 GAP :: 8
 MODULE_RADIUS :: 10
 
 // A panel of the window, which holds the controls that belong together.
 module :: proc(r: rl.Rectangle, fill: rl.Color) { raised(r, fill, MODULE_RADIUS) }
+
+// Fades what lies in `r` into the module it was drawn on, more toward the bottom, or toward
+// the top with `up`.
+fade_out :: proc(r, on: rl.Rectangle, fill: rl.Color, amount: f32, up := false) {
+	at :: proc(y: f32, on: rl.Rectangle, fill: rl.Color) -> rl.Color { // the colour `raised` gives it there
+		return rl.ColorLerp(rl.ColorLerp(fill, rl.WHITE, theme.lift), rl.ColorLerp(fill, rl.BLACK, theme.drop), (y - on.y) / on.height)
+	}
+	top, bottom := fade(at(r.y, on, fill), amount if up else 0), fade(at(r.y + r.height, on, fill), 0 if up else amount)
+	rl.DrawRectangleGradientEx(r, top, bottom, bottom, top)
+}
 
 // The dark screen behind the graph, lit from above.
 display :: proc(r: rl.Rectangle) {
@@ -1325,8 +1341,7 @@ menu_draw :: proc() {
 		}
 	}
 	if overflow > 0 {
-		length := list.height * list.height / (list.height + overflow)
-		rounded({r.x + r.width - 6, list.y + (list.height - length) * ui.menu_scroll / overflow, 3, length}, fade(theme.muted, 0.5), 1.5)
+		scroll_mark(r.x + r.width - 6, list.y, list.height, overflow, ui.menu_scroll)
 	}
 	rl.EndScissorMode()
 	if rl.IsMouseButtonPressed(.LEFT) || rl.IsKeyPressed(.ESCAPE) { ui.menu_open = false }

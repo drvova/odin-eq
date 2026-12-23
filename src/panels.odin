@@ -374,7 +374,8 @@ draw_readout :: proc(r: rl.Rectangle, plot: rl.Rectangle) -> (left: f32) {
 // ---- Band list ----
 
 band_list :: proc(r: rl.Rectangle) {
-	module({r.x + GAP / 2, r.y, r.width - 1.5 * GAP, r.height - GAP / 2}, theme.side)
+	back := rl.Rectangle{r.x + GAP / 2, r.y, r.width - 1.5 * GAP, r.height - GAP / 2}
+	module(back, theme.side)
 	r := r
 	r.x += 3
 	r.height -= GAP
@@ -388,12 +389,16 @@ band_list :: proc(r: rl.Rectangle) {
 	if clicked({"add", 0}, add) { add_band(1000, 0) }
 
 	sort := rl.Rectangle{add.x - 32, add.y + 1, 28, 28}
-	if highlight({"sort", 0}, sort) { tooltip("Sort by frequency") }
-	if clicked({"sort", 0}, sort) { sort_bands() }
+	sortable := app.eq.count > 1
+	if sortable {
+		if highlight({"sort", 0}, sort) { tooltip("Sort by frequency") }
+		if clicked({"sort", 0}, sort) { sort_bands() }
+	}
+	arrows := theme.muted if sortable else fade(theme.faint, 0.45)
 	for side in ([2]f32{-1, 1}) {
 		centre := rl.Vector2{sort.x + 14 + side * 3.5, sort.y + 14}
-		rl.DrawLineEx(centre - {0, 6}, centre + {0, 6}, 1.5, theme.muted)
-		for wing in ([2]f32{-3, 3}) { rl.DrawLineEx(centre + {0, side * 6}, centre + {wing, side * 3}, 1.5, theme.muted) }
+		rl.DrawLineEx(centre - {0, 6}, centre + {0, 6}, 1.5, arrows)
+		for wing in ([2]f32{-3, 3}) { rl.DrawLineEx(centre + {0, side * 6}, centre + {wing, side * 3}, 1.5, arrows) }
 	}
 
 	lock := rl.Rectangle{sort.x - 30, add.y + 1, 28, 28}
@@ -420,12 +425,13 @@ band_list :: proc(r: rl.Rectangle) {
 	}
 	explain({r.x + 228, r.y + 52, 40, 20}, Q_TIP)
 
+	FADE :: 28 // rows disappear over this distance where the list goes on
 	overflow := max(0, f32(app.eq.count) * BAND_ROW - list.height)
 	if hovered(list) { app.list_scroll -= rl.GetMouseWheelMove() * BAND_ROW }
 	if app.selected != app.list_selected {
 		app.list_selected = app.selected
 		top := f32(app.selected) * BAND_ROW
-		if app.selected >= 0 { app.list_scroll = clamp(app.list_scroll, top + BAND_ROW - list.height, top) }
+		if app.selected >= 0 { app.list_scroll = clamp(app.list_scroll, top + BAND_ROW - list.height + FADE, top - FADE) }
 	}
 	app.list_scroll = clamp(app.list_scroll, 0, overflow)
 
@@ -439,7 +445,11 @@ band_list :: proc(r: rl.Rectangle) {
 		if band_row(row, i) { remove = i }
 	}
 	ui.blocked = blocked
+	above, below := min(app.list_scroll / FADE, 1), min((overflow - app.list_scroll) / FADE, 1)
+	if above > 0 { fade_out({r.x + 6, list.y, r.width - 23, FADE}, back, theme.side, above, up = true) }
+	if below > 0 { fade_out({r.x + 6, list.y + list.height - FADE, r.width - 23, FADE}, back, theme.side, below) }
 	rl.EndScissorMode()
+	if overflow > 0 { scroll_mark(r.x + r.width - 16, list.y + 2, list.height - 6, overflow, app.list_scroll) }
 	if remove >= 0 { remove_band(remove) }
 }
 
@@ -451,13 +461,14 @@ band_row :: proc(r: rl.Rectangle, i: int) -> (remove: bool) {
 	if hot { app.pointed_now = i }
 	selected := i == app.selected || app.multi[i]
 	warm := warmth({"band-row", i}, hot || i == app.pointed)
+	face := inset(r, 0, 1) // keeps the edges of selected neighbours apart
 	if selected {
-		raised(r, tinted(color), 6)
-		outline(r, fade(color, 0.28), 6)
+		raised(face, tinted(color), 6)
+		outline(face, fade(color, 0.28), 6)
 		rounded({r.x + 1, r.y + 6, 2.5, r.height - 12}, color, 1)
 	} else {
-		if i % 2 == 0 { rounded(r, fade(theme.bg, 0.45), 6) }
-		if warm > 0 { rounded(r, fade(theme.muted, 0.09 * warm), 6) }
+		if i % 2 == 0 { rounded(face, fade(theme.bg, 0.45), 6) }
+		if warm > 0 { rounded(face, fade(theme.muted, 0.09 * warm), 6) }
 	}
 	if hot && rl.IsMouseButtonPressed(.LEFT) {
 		if rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT) { app.multi[i] = !app.multi[i] } else { select_band(i) }
