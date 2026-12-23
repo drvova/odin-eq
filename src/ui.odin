@@ -1,0 +1,782 @@
+package main
+
+import "core:fmt"
+import "core:math"
+import "core:strconv"
+import "core:strings"
+import rl "vendor:raylib"
+
+import "audio"
+
+// ---- Theme ----
+
+Theme :: struct {
+	bg, bar, side, dock, status: rl.Color, // surfaces, by region
+	well:       rl.Color, // recessed control background
+	field:      rl.Color, // raised value background
+	card:       rl.Color, // floating surface
+	line:       rl.Color,
+	border:     rl.Color,
+	grid, grid_major, zero: rl.Color,
+	text, muted, faint: rl.Color,
+	accent:     rl.Color,
+	accent_fill, accent_ink: rl.Color, // solid accent control and the text on it
+	result:     rl.Color, // the equalized curve
+	original:   rl.Color, // the measurement before EQ
+	tone:       rl.Color,
+	good, warn, danger: rl.Color,
+	bands:      [7]rl.Color,
+}
+
+@(private="file", rodata)
+DARK := Theme{
+	bg = {10, 13, 17, 255}, bar = {21, 26, 33, 255}, side = {15, 20, 26, 255}, dock = {19, 24, 31, 255}, status = {9, 12, 17, 255},
+	well = {9, 12, 17, 255}, field = {29, 36, 45, 255}, card = {22, 27, 35, 255},
+	line = {36, 43, 52, 255}, border = {45, 53, 64, 255},
+	grid = {24, 27, 33, 255}, grid_major = {37, 41, 48, 255}, zero = {100, 102, 106, 255},
+	text = {228, 231, 236, 255}, muted = {173, 180, 191, 255}, faint = {120, 129, 141, 255},
+	accent = {233, 192, 103, 255}, accent_fill = {235, 197, 111, 255}, accent_ink = {38, 32, 20, 255},
+	result = {255, 219, 131, 255}, original = {185, 169, 226, 255}, tone = {118, 190, 200, 255},
+	good = {76, 175, 110, 255}, warn = {212, 175, 55, 255}, danger = {239, 104, 100, 255},
+	bands = {
+		{121, 209, 164, 255}, {240, 172, 117, 255}, {188, 160, 250, 255}, {98, 207, 200, 255},
+		{239, 152, 115, 255}, {163, 183, 252, 255}, {228, 127, 158, 255},
+	},
+}
+
+@(private="file", rodata)
+LIGHT := Theme{
+	bg = {244, 245, 245, 255}, bar = {237, 240, 242, 255}, side = {237, 239, 241, 255}, dock = {233, 236, 239, 255}, status = {247, 249, 250, 255},
+	well = {247, 249, 250, 255}, field = {255, 255, 255, 255}, card = {239, 242, 244, 255},
+	line = {205, 211, 216, 255}, border = {197, 203, 210, 255},
+	grid = {223, 226, 228, 255}, grid_major = {206, 211, 215, 255}, zero = {152, 155, 161, 255},
+	text = {33, 41, 50, 255}, muted = {83, 96, 110, 255}, faint = {114, 125, 135, 255},
+	accent = {121, 85, 17, 255}, accent_fill = {135, 97, 23, 255}, accent_ink = {255, 255, 255, 255},
+	result = {134, 85, 10, 255}, original = {106, 80, 159, 255}, tone = {40, 109, 118, 255},
+	good = {46, 140, 80, 255}, warn = {150, 115, 26, 255}, danger = {186, 48, 48, 255},
+	bands = {
+		{29, 108, 76, 255}, {142, 77, 31, 255}, {111, 76, 169, 255}, {20, 105, 107, 255},
+		{155, 68, 32, 255}, {70, 90, 162, 255}, {162, 55, 93, 255},
+	},
+}
+
+theme: Theme
+
+set_theme :: proc(light: bool) {
+	app.light = light
+	theme = LIGHT if light else DARK
+}
+
+cycle_theme :: proc() { set_theme(!app.light) }
+
+// Smallest window, in logical pixels, in which no controls overlap.
+MIN_WIDTH  :: 1280
+MIN_HEIGHT :: 700
+
+Font_Size :: enum { Unit, Small, Label, Body, Title, Logo }
+// Line heights: raylib sizes a font by its ascent plus descent, not by its em.
+FONT_PX := [Font_Size]f32{.Unit = 13, .Small = 15, .Label = 14.5, .Body = 17.5, .Title = 21, .Logo = 26}
+@(private="file", rodata)
+TRACKING := [Font_Size]f32{.Unit = 0, .Small = 0, .Label = 0.2, .Body = -0.1, .Title = -0.3, .Logo = -0.6}
+
+@(private="file") FONT_MEDIUM   := #load("assets/InstrumentSans-Medium.ttf")
+@(private="file") FONT_SEMIBOLD := #load("assets/InstrumentSans-SemiBold.ttf")
+@(private="file") FONT_ICONS    := #load("assets/Lucide-subset.ttf")
+
+// Codepoints in the Lucide icon font.
+Icon :: enum rune {
+	Speaker = 0xe166, Capture = 0xe118, Chevron_Down = 0xe06d, Chevron_Up = 0xe070,
+	Save = 0xe14d, Refresh = 0xe145, Moon = 0xe11e, Sun = 0xe178, Power = 0xe140, Settings = 0xe154,
+	Minus = 0xe11c, Square = 0xe167, Copy = 0xe09e, Close = 0xe1b2, Undo = 0xe2a1, Redo = 0xe2a0,
+	Trash = 0xe18e, Eye = 0xe0ba, Eye_Off = 0xe0bb, Curves = 0xe60d, List = 0xe106, Plus = 0xe13d,
+	Link = 0xe102, File_In = 0xe318, File_Up = 0xe32a, Waveform = 0xe55b, Sliders = 0xe29a,
+	Ear = 0xe382, Play = 0xe13c, Pause = 0xe12e, Flag = 0xe0d1, Reset = 0xe148,
+	Arrow_Right = 0xe049, Check = 0xe06c, Search = 0xe151,
+}
+ICON_PX :: 16
+
+Align :: enum { Left, Center, Right }
+
+// ---- Immediate-mode state ----
+
+// Identifies a widget across frames. `index` separates rows of a list.
+Id :: struct { name: string, index: int }
+
+Menu :: struct {
+	owner:  Id,
+	anchor: rl.Rectangle,
+	items:  []string, // valid for the current frame only
+	right_aligned: bool,
+}
+
+UI :: struct {
+	fonts:         [Font_Size]rl.Font,
+	icons:         rl.Font,
+	font_scale:    f32,
+	width, height: f32, // of the window, in logical pixels
+
+	blocked:       bool, // input swallowed while a dialog is shown
+	active:        Id,   // widget that captured the mouse
+	press_pos:     rl.Vector2,
+	press_value:   f64,
+	dragged:       bool,
+
+	edit:          Id, // number field in text entry
+	edit_buffer:   [24]u8,
+	edit_len:      int,
+	edit_fresh:    bool, // the first keystroke replaces the old value
+	edit_seen:     bool,
+
+	menu:          Menu,
+	menu_open:     bool,
+	menu_seen:     bool,
+	menu_result:   int,
+	menu_result_of: Id,
+
+	tip:           string, // tooltip text for the current frame
+	tip_at:        rl.Vector2,
+	cursor:        rl.MouseCursor,
+}
+
+ui: UI
+
+ui_begin :: proc() {
+	// raylib reports the window size and the mouse in logical pixels and scales
+	// drawing to the display itself. Only the fonts have to be rasterized at the
+	// physical size, and the minimum window size is a physical one.
+	scale := max(rl.GetWindowScaleDPI().x, 1)
+	if scale != ui.font_scale {
+		load_fonts(scale)
+		rl.SetWindowMinSize(i32(f32(MIN_WIDTH) * scale), i32(f32(MIN_HEIGHT) * scale))
+	}
+	ui.width, ui.height = f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
+	ui.cursor = .DEFAULT
+	ui.edit_seen = false
+	ui.menu_seen = false
+	ui.tip = ""
+	if !rl.IsMouseButtonDown(.LEFT) && !rl.IsMouseButtonReleased(.LEFT) { ui.active = {} }
+}
+
+ui_end :: proc() {
+	menu_draw()
+	draw_tooltip()
+	if ui.menu_open && !ui.menu_seen { ui.menu_open = false }
+	if !ui.edit_seen { ui.edit = {} }
+	rl.SetMouseCursor(ui.cursor)
+}
+
+ui_typing :: proc() -> bool { return ui.edit != {} }
+
+@(private="file")
+load_fonts :: proc(scale: f32) {
+	codepoints: [dynamic]rune
+	defer delete(codepoints)
+	for r in rune(32) ..< rune(127) { append(&codepoints, r) }
+	for r in rune(160) ..< rune(384) { append(&codepoints, r) }
+	for r in "−→…–—’" { append(&codepoints, r) }
+
+	load :: proc(data: []u8, px: f32, codepoints: []rune) -> rl.Font {
+		font := rl.LoadFontFromMemory(".ttf", raw_data(data), i32(len(data)), i32(math.round(px)), raw_data(codepoints), i32(len(codepoints)))
+		rl.SetTextureFilter(font.texture, .BILINEAR)
+		return font
+	}
+	if ui.font_scale != 0 {
+		for font in ui.fonts { rl.UnloadFont(font) }
+		rl.UnloadFont(ui.icons)
+	}
+	for size in Font_Size {
+		data := FONT_MEDIUM if size == .Unit || size == .Small else FONT_SEMIBOLD
+		ui.fonts[size] = load(data, FONT_PX[size] * scale, codepoints[:])
+	}
+	icons: [dynamic]rune
+	defer delete(icons)
+	for i in Icon { append(&icons, rune(i)) }
+	ui.icons = load(FONT_ICONS, ICON_PX * scale, icons[:])
+	ui.font_scale = scale
+}
+
+// ---- Drawing helpers ----
+
+text_width :: proc(s: string, size := Font_Size.Body) -> f32 {
+	return rl.MeasureTextEx(ui.fonts[size], strings.clone_to_cstring(s, context.temp_allocator), FONT_PX[size], TRACKING[size]).x
+}
+
+@(private="file")
+snap :: proc(v: f32) -> f32 { return math.round(v * ui.font_scale) / ui.font_scale }
+
+// Draws text centred vertically in `r`.
+text :: proc(r: rl.Rectangle, s: string, color := rl.Color{}, size := Font_Size.Body, align := Align.Left) {
+	c := strings.clone_to_cstring(s, context.temp_allocator)
+	tint := color if (color != {}) else theme.text
+	extent := rl.MeasureTextEx(ui.fonts[size], c, FONT_PX[size], TRACKING[size])
+	x := r.x
+	switch align {
+	case .Left:
+	case .Center: x += (r.width - extent.x) / 2
+	case .Right:  x += r.width - extent.x
+	}
+	rl.DrawTextEx(ui.fonts[size], c, {snap(x), snap(r.y + (r.height - extent.y) / 2)}, FONT_PX[size], TRACKING[size], tint)
+}
+
+text_fitted :: proc(r: rl.Rectangle, s: string, color := rl.Color{}, size := Font_Size.Body, align := Align.Left) {
+	if text_width(s, size) <= r.width { text(r, s, color, size, align); return }
+	end := len(s)
+	for end > 0 {
+		end -= 1
+		for end > 0 && s[end] & 0xC0 == 0x80 { end -= 1 } // stay on a UTF-8 boundary
+		short := fmt.tprintf("%s…", s[:end])
+		if text_width(short, size) <= r.width { text(r, short, color, size, align); return }
+	}
+}
+
+// Draws "12.3 dB" with the unit smaller and fainter than the number.
+quantity :: proc(r: rl.Rectangle, s: string, color := rl.Color{}, align := Align.Center) {
+	split := strings.last_index_byte(s, ' ')
+	if split < 0 { text(r, s, color, .Body, align); return }
+	number, unit := s[:split], s[split + 1:]
+	GAP :: 3
+	number_width, unit_width := text_width(number), text_width(unit, .Unit)
+	x := r.x
+	switch align {
+	case .Left:
+	case .Center: x += (r.width - number_width - GAP - unit_width) / 2
+	case .Right:  x += r.width - number_width - GAP - unit_width
+	}
+	text({x, r.y, number_width, r.height}, number, color)
+	text({x + number_width + GAP, r.y + 1, unit_width, r.height}, unit, theme.faint, .Unit)
+}
+
+icon :: proc(centre: rl.Vector2, i: Icon, color: rl.Color, size: f32 = ICON_PX) {
+	position := rl.Vector2{snap(centre.x - size / 2), snap(centre.y - size / 2)}
+	rl.DrawTextCodepoint(ui.icons, rune(i), position, size, color)
+}
+
+rounded :: proc(r: rl.Rectangle, color: rl.Color, radius: f32 = 6) {
+	rl.DrawRectangleRounded(r, clamp(2 * radius / min(r.width, r.height), 0, 1), 8, color)
+}
+
+outline :: proc(r: rl.Rectangle, color: rl.Color, radius: f32 = 6, thickness: f32 = 1) {
+	inner := inset(r, thickness, thickness) // raylib draws the line outside the rectangle
+	rl.DrawRectangleRoundedLinesEx(inner, clamp(2 * radius / min(inner.width, inner.height), 0, 1), 8, thickness, color)
+}
+
+rule :: proc(x, y0, y1: f32) { rl.DrawRectangleRec({snap(x), y0, 1, y1 - y0}, theme.border) }
+
+dotted :: proc(a, b: rl.Vector2, color: rl.Color) {
+	length := rl.Vector2Distance(a, b)
+	if length < 1 { return }
+	step := (b - a) / length
+	for at := f32(0); at < length; at += 5 { rl.DrawLineEx(a + step * at, a + step * min(at + 1.6, length), 1.2, color) }
+}
+
+fade :: proc(c: rl.Color, alpha: f32) -> rl.Color { return rl.Fade(c, alpha) }
+
+inset :: proc(r: rl.Rectangle, x, y: f32) -> rl.Rectangle {
+	return {r.x + x, r.y + y, r.width - 2 * x, r.height - 2 * y}
+}
+
+// ---- Interaction ----
+
+hovered :: proc(r: rl.Rectangle) -> bool {
+	if ui.blocked || ui.menu_open || ui.active != {} { return false }
+	return rl.CheckCollisionPointRec(rl.GetMousePosition(), r)
+}
+
+// True on release inside the widget that was pressed.
+clicked :: proc(id: Id, r: rl.Rectangle) -> bool {
+	if hovered(r) {
+		ui.cursor = .POINTING_HAND
+		if rl.IsMouseButtonPressed(.LEFT) { ui.active = id }
+	}
+	return ui.active == id && rl.IsMouseButtonReleased(.LEFT) && rl.CheckCollisionPointRec(rl.GetMousePosition(), r)
+}
+
+// Shown next frame at the pointer; one widget wins.
+tooltip :: proc(s: string) { ui.tip = s; ui.tip_at = rl.GetMousePosition() }
+
+@(private="file")
+draw_tooltip :: proc() {
+	if ui.tip == "" { return }
+	w := text_width(ui.tip, .Small) + 16
+	r := rl.Rectangle{ui.tip_at.x + 14, ui.tip_at.y + 18, w, 26}
+	r.x = min(r.x, ui.width - 4 - r.width)
+	if r.y + r.height > ui.height { r.y = ui.tip_at.y - 32 }
+	rounded(r, theme.card)
+	outline(r, theme.border)
+	text(inset(r, 8, 0), ui.tip, theme.text, .Small)
+}
+
+// A bordered push button; `on` lights it in `tint`.
+button :: proc(id: Id, r: rl.Rectangle, label: string, on := false, tint := rl.Color{}) -> bool {
+	hot := hovered(r) || ui.active == id
+	result := clicked(id, r)
+	color := tint if (tint != {}) else theme.accent
+	rounded(r, theme.field if hot else theme.well, 7)
+	if on { rounded(r, fade(color, 0.24 if hot else 0.16), 7) }
+	outline(r, fade(color, 0.55) if on else theme.border, 7)
+	text_fitted(inset(r, 6, 0), label, color if on else theme.text, .Body, .Center)
+	return result
+}
+
+// The single main action of a dialog.
+primary_button :: proc(id: Id, r: rl.Rectangle, label: string) -> bool {
+	hot := hovered(r) || ui.active == id
+	result := clicked(id, r)
+	rounded(r, fade(theme.accent_fill, 0.88 if hot else 1), 7)
+	text(r, label, theme.accent_ink, .Body, .Center)
+	return result
+}
+
+// A borderless icon centred in `r`.
+icon_button :: proc(id: Id, r: rl.Rectangle, i: Icon, tip := "", color := rl.Color{}, enabled := true, size: f32 = ICON_PX) -> bool {
+	hot := hovered(r) || ui.active == id
+	if hot && tip != "" { tooltip(tip) }
+	centre := rl.Vector2{r.x + r.width / 2, r.y + r.height / 2}
+	if !enabled { icon(centre, i, fade(theme.faint, 0.45), size); return false }
+	result := clicked(id, r)
+	if hot { rounded(r, fade(theme.muted, 0.12)) }
+	tint := color if (color != {}) else (theme.text if hot else theme.muted)
+	icon(centre, i, tint, size)
+	return result
+}
+
+toggle :: proc(id: Id, r: rl.Rectangle, value: ^bool, label: string) -> bool {
+	changed := clicked(id, r)
+	if changed { value^ = !value^ }
+	W, H :: 30, 16
+	track := rl.Rectangle{r.x + r.width - W, r.y + (r.height - H) / 2, W, H}
+	rounded(track, theme.accent_fill if value^ else theme.border, H / 2)
+	rl.DrawCircleV({track.x + (W - H / 2 if value^ else H / 2), track.y + H / 2}, 5.5, theme.accent_ink if value^ else theme.text)
+	text({r.x, r.y, r.width - W - 8, r.height}, label, theme.text)
+	return changed
+}
+
+checkbox :: proc(id: Id, r: rl.Rectangle, value: ^bool, label: string) -> bool {
+	changed := clicked(id, r)
+	if changed { value^ = !value^ }
+	box := rl.Rectangle{r.x, r.y + (r.height - 13) / 2, 13, 13}
+	if value^ {
+		rounded(box, theme.accent_fill, 3)
+		icon({box.x + 6.5, box.y + 6.5}, .Check, theme.accent_ink, 11)
+	} else {
+		outline(box, theme.muted, 3, 1.2)
+	}
+	text({r.x + 19, r.y, r.width - 19, r.height}, label)
+	return changed
+}
+
+// ---- Segmented switch ----
+
+segment :: proc(id: Id, cell: rl.Rectangle, on: bool, tint: rl.Color) -> (pressed, hot: bool) {
+	hot = hovered(cell)
+	pressed = clicked(id, cell)
+	if on { rounded(cell, fade(tint, 0.16), 5) } else if hot { rounded(cell, fade(theme.muted, 0.08), 5) }
+	return
+}
+
+segmented :: proc(id: Id, r: rl.Rectangle, selected: ^int, labels: []string, tint := rl.Color{}, enabled := true) -> (changed: bool) {
+	color := tint if (tint != {}) else theme.accent
+	rounded(r, theme.well, 8)
+	outline(r, theme.border, 8)
+	total: f32
+	for label in labels { total += text_width(label) }
+	pad := (r.width - 6 - total) / f32(len(labels))
+	x := r.x + 3
+	for label, i in labels {
+		cell := rl.Rectangle{x, r.y + 3, text_width(label) + pad, r.height - 6}
+		x += cell.width
+		on := i == selected^
+		if !enabled { text(cell, label, fade(theme.faint, 0.6), .Body, .Center); continue }
+		pressed, hot := segment({id.name, id.index * 10 + i}, cell, on, color)
+		if pressed && !on { selected^ = i; changed = true }
+		text(cell, label, color if on else (theme.text if hot else theme.muted), .Body, .Center)
+	}
+	return
+}
+
+// ---- Dragging ----
+
+Axis :: enum { Vertical, Horizontal }
+
+// Moves `value` by `per_pixel` along the axis. A press alone never changes it,
+// so a stray click cannot make the volume jump.
+drag :: proc(id: Id, hit: rl.Rectangle, value: ^f64, lo, hi, per_pixel: f64, axis := Axis.Vertical) -> (changed: bool) {
+	mouse := rl.GetMousePosition()
+	if hovered(hit) {
+		ui.cursor = .RESIZE_NS if axis == .Vertical else .RESIZE_EW
+		if rl.IsMouseButtonPressed(.LEFT) {
+			ui.active = id
+			ui.press_pos = mouse
+			ui.press_value = value^
+		}
+	}
+	if ui.active != id { return false }
+	ui.cursor = .RESIZE_NS if axis == .Vertical else .RESIZE_EW
+	travel := f64(ui.press_pos.y - mouse.y) if axis == .Vertical else f64(mouse.x - ui.press_pos.x)
+	if travel == 0 && value^ == ui.press_value { return false }
+	if rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT) { travel *= 0.1 }
+	next := clamp(ui.press_value + travel * per_pixel, lo, hi)
+	changed = next != value^
+	value^ = next
+	return
+}
+
+// A level slider drawn as a rising wedge of bars.
+wedge :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, tint: rl.Color) -> bool {
+	changed := drag(id, inset(r, -6, -4), value, lo, hi, (hi - lo) / f64(r.width), .Horizontal)
+	t := f32(clamp((value^ - lo) / (hi - lo), 0, 1))
+	PITCH :: 3
+	for x := f32(0); x < r.width; x += PITCH {
+		h := 3 + (r.height - 3) * x / r.width
+		rl.DrawRectangleRec({r.x + x, r.y + r.height - h, 1.6, h}, tint if x <= t * r.width else theme.border)
+	}
+	thumb := rl.Rectangle{r.x + t * r.width - 3, r.y - 2, 7, r.height + 4}
+	rounded(thumb, theme.dock, 2)
+	outline(thumb, theme.text, 2, 1.6)
+	return changed
+}
+
+// A ruler with a flag marking the value.
+ruler :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, tint: rl.Color, enabled := true) -> (changed: bool) {
+	if enabled { changed = drag(id, inset(r, -6, -4), value, lo, hi, (hi - lo) / f64(r.width), .Horizontal) }
+	mid := r.y + r.height / 2
+	color := fade(theme.muted, 0.7 if enabled else 0.35)
+	rl.DrawRectangleRec({r.x, mid, r.width, 1}, color)
+	STEPS :: 36
+	for i in 0 ..= STEPS {
+		h := f32(10) if i % 12 == 0 else (6 if i % 6 == 0 else 4)
+		rl.DrawRectangleRec({r.x + r.width * f32(i) / STEPS, mid - h / 2, 1, h}, color)
+	}
+	x := r.x + r.width * f32(clamp((value^ - lo) / (hi - lo), 0, 1))
+	flag := tint if enabled else theme.muted
+	rl.DrawRectangleRec({x - 1, r.y, 2, r.height}, flag)
+	rounded({x - 4, r.y - 1, 8, 6}, flag, 1.5)
+	return
+}
+
+// ---- Number field: drag to adjust, click to type ----
+
+Number_Format :: enum { Hertz, Decibels, Plain, Signed_DB, Octave_Slope }
+
+format_number :: proc(v: f64, format: Number_Format) -> string {
+	switch format {
+	case .Hertz:
+		return fmt.tprintf("%.2f kHz", v / 1000) if v >= 1000 else fmt.tprintf("%.0f Hz", v)
+	case .Decibels:
+		shown := math.round(v * 10) / 10
+		if shown == 0 { return "0.0 dB" }
+		return fmt.tprintf("%s%.1f dB", "+" if shown > 0 else "−", abs(shown))
+	case .Signed_DB:
+		shown := math.round(v * 100) / 100
+		if shown == 0 { return "0.00 dB" }
+		return fmt.tprintf("%s%.2f dB", "+" if shown > 0 else "−", abs(shown))
+	case .Plain:
+		return fmt.tprintf("%.2f", v)
+	case .Octave_Slope:
+		shown := math.round(v * 100) / 100
+		if shown == 0 { return "0.00 dB/oct" }
+		return fmt.tprintf("%s%.2f dB/oct", "+" if shown > 0 else "−", abs(shown))
+	}
+	return ""
+}
+
+// `boxed` fields keep a background; the others show one under the pointer only.
+number_field :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, format: Number_Format, color := rl.Color{}, enabled := true, boxed := true, align := Align.Center) -> (changed: bool) {
+	if !enabled {
+		quantity(r, format_number(value^, format), theme.muted, align)
+		return false
+	}
+	if ui.edit == id {
+		ui.edit_seen = true
+		rounded(r, theme.field)
+		outline(r, theme.accent, 6, 1.5)
+		return edit_text(r, value, lo, hi)
+	}
+
+	hot := hovered(r)
+	if hot {
+		ui.cursor = .RESIZE_NS
+		if rl.IsMouseButtonPressed(.LEFT) {
+			ui.active = id
+			ui.press_pos = rl.GetMousePosition()
+			ui.press_value = value^
+			ui.dragged = false
+		}
+	}
+	if ui.active == id {
+		ui.cursor = .RESIZE_NS
+		travel := f64(ui.press_pos.y - rl.GetMousePosition().y)
+		if abs(travel) >= 3 { ui.dragged = true }
+		if ui.dragged {
+			if rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT) { travel *= 0.1 }
+			next := ui.press_value + travel * 0.1
+			if format == .Hertz { next = ui.press_value * math.exp(travel * 0.01) }
+			next = clamp(next, lo, hi)
+			changed = next != value^
+			value^ = next
+		} else if rl.IsMouseButtonReleased(.LEFT) {
+			ui.edit = id
+			ui.edit_seen = true
+			ui.edit_fresh = true
+			initial := fmt.bprintf(ui.edit_buffer[:], "%.0f" if format == .Hertz else "%.2f", value^)
+			ui.edit_len = len(initial)
+		}
+	}
+	if hot || ui.active == id { rounded(r, theme.field) } else if boxed { rounded(r, theme.well) }
+	quantity(r, format_number(value^, format), color, align)
+	return
+}
+
+// ---- Knob ----
+
+Knob_Scale :: enum { Linear, Logarithmic }
+
+// `origin` is the value the lit arc grows from.
+knob :: proc(id: Id, centre: rl.Vector2, radius: f32, value: ^f64, lo, hi, origin: f64, scale: Knob_Scale, tint: rl.Color) -> (changed: bool) {
+	position :: proc(v, lo, hi: f64, scale: Knob_Scale) -> f64 {
+		return math.ln(v / lo) / math.ln(hi / lo) if scale == .Logarithmic else (v - lo) / (hi - lo)
+	}
+	t := position(value^, lo, hi, scale)
+	if drag(id, {centre.x - radius - 4, centre.y - radius - 4, 2 * radius + 8, 2 * radius + 8}, &t, 0, 1, 0.005) {
+		value^ = lo * math.pow(hi / lo, t) if scale == .Logarithmic else lo + t * (hi - lo)
+		changed = true
+	}
+	START, SPAN :: 135.0, 270.0 // degrees clockwise from three o'clock
+	at :: proc(centre: rl.Vector2, degrees, distance: f32) -> rl.Vector2 {
+		a := math.to_radians(degrees)
+		return centre + {math.cos(a), math.sin(a)} * distance
+	}
+	rl.DrawCircleV(centre + {0, 2}, radius, fade(rl.BLACK, 0.12))
+	rl.DrawCircleV(centre, radius, theme.field)
+	rl.DrawRing(centre, radius - 1, radius, START, START + SPAN, 48, theme.faint)
+	angle := f32(START + SPAN * t)
+	from  := f32(START + SPAN * position(origin, lo, hi, scale))
+	rl.DrawRing(centre, radius - 1.2, radius + 0.8, min(from, angle), max(from, angle), 48, tint)
+	for end in ([2]f32{START, START + SPAN}) { rl.DrawLineEx(at(centre, end, radius + 1), at(centre, end, radius + 4), 1, theme.faint) }
+	rl.DrawLineEx(centre, at(centre, angle, radius - 5), 2, tint)
+	rl.DrawCircleV(at(centre, angle, radius), 4, theme.card)
+	rl.DrawCircleV(at(centre, angle, radius), 3, tint)
+	return
+}
+
+@(private="file")
+edit_text :: proc(r: rl.Rectangle, value: ^f64, lo, hi: f64) -> (changed: bool) {
+	for ch := rl.GetCharPressed(); ch != 0; ch = rl.GetCharPressed() {
+		if !strings.contains_rune("0123456789.,-+kK", ch) { continue }
+		if ui.edit_fresh { ui.edit_len = 0; ui.edit_fresh = false }
+		if ui.edit_len < len(ui.edit_buffer) {
+			ui.edit_buffer[ui.edit_len] = '.' if ch == ',' else u8(ch)
+			ui.edit_len += 1
+		}
+	}
+	if rl.IsKeyPressed(.BACKSPACE) || rl.IsKeyPressedRepeat(.BACKSPACE) {
+		ui.edit_len = 0 if ui.edit_fresh else max(ui.edit_len - 1, 0)
+		ui.edit_fresh = false
+	}
+
+	content := string(ui.edit_buffer[:ui.edit_len])
+	width := text_width(content)
+	left := r.x + (r.width - width) / 2
+	if ui.edit_fresh && ui.edit_len > 0 {
+		rl.DrawRectangleRec({left - 2, r.y + 5, width + 4, r.height - 10}, fade(theme.accent, 0.3))
+	} else if int(rl.GetTime() * 2) % 2 == 0 {
+		rl.DrawRectangleRec({left + width + 1, r.y + 6, 1.5, r.height - 12}, theme.accent)
+	}
+	text(r, content, theme.text, .Body, .Center)
+
+	if rl.IsKeyPressed(.ESCAPE) { ui.edit = {}; return false }
+	outside := rl.IsMouseButtonPressed(.LEFT) && !rl.CheckCollisionPointRec(rl.GetMousePosition(), r)
+	if rl.IsKeyPressed(.ENTER) || rl.IsKeyPressed(.KP_ENTER) || rl.IsKeyPressed(.TAB) || outside {
+		ui.edit = {}
+		if ui.edit_fresh { return false }
+		scale := 1.0
+		if strings.has_suffix(content, "k") || strings.has_suffix(content, "K") {
+			content = content[:len(content) - 1]
+			scale = 1000
+		}
+		// Unreadable input leaves the old value in place.
+		if number, ok := strconv.parse_f64(content); ok {
+			value^ = clamp(number * scale, lo, hi)
+			return true
+		}
+	}
+	return false
+}
+
+// ---- Drop-down menu ----
+
+// Opens a menu below (or above) `r` when it is pressed; the caller draws the control.
+// Returns the chosen item in the frame after it was clicked, otherwise -1.
+menu :: proc(id: Id, r: rl.Rectangle, items: []string, right_align := false) -> (choice: int, opened, hot: bool) {
+	choice = -1
+	if ui.menu_result_of == id {
+		choice = ui.menu_result
+		ui.menu_result_of = {}
+	}
+	hot = hovered(r) || (ui.menu_open && ui.menu.owner == id)
+	if clicked(id, r) {
+		ui.menu_open = true
+		opened = true
+		ui.menu.owner = id
+	}
+	if ui.menu_open && ui.menu.owner == id {
+		ui.menu_seen = true
+		ui.menu.anchor = r
+		ui.menu.items = items
+		ui.menu.right_aligned = right_align
+	}
+	return
+}
+
+dropdown :: proc(id: Id, r: rl.Rectangle, current: string, items: []string, boxed := false, color := rl.Color{}) -> (choice: int, opened: bool) {
+	hot: bool
+	choice, opened, hot = menu(id, r, items)
+	if boxed {
+		rounded(r, theme.field if hot else theme.well, 7)
+		outline(r, theme.border, 7)
+	} else if hot {
+		rounded(r, fade(theme.muted, 0.1))
+	}
+	text_fitted({r.x + 8, r.y, r.width - 32, r.height}, current, color)
+	icon({r.x + r.width - 13, r.y + r.height / 2}, .Chevron_Down, theme.muted, 14)
+	return
+}
+
+@(private="file")
+menu_draw :: proc() {
+	if !ui.menu_open || !ui.menu_seen { return }
+	ROW :: 32
+	a := ui.menu.anchor
+	width := a.width
+	for item in ui.menu.items { width = max(width, text_width(item) + 32) }
+	x := a.x + (a.width - width if ui.menu.right_aligned else 0)
+	r := rl.Rectangle{clamp(x, 4, ui.width - width - 4), a.y + a.height + 4, width, f32(len(ui.menu.items)) * ROW + 8}
+	if r.y + r.height > ui.height { r.y = a.y - 4 - r.height }
+	shadow(r, 9)
+	rounded(r, theme.card, 9)
+	outline(r, theme.border, 9)
+	mouse := rl.GetMousePosition()
+	for item, i in ui.menu.items {
+		row := rl.Rectangle{r.x + 4, r.y + 4 + f32(i) * ROW, r.width - 8, ROW}
+		if rl.CheckCollisionPointRec(mouse, row) {
+			rounded(row, fade(theme.accent, 0.16))
+			ui.cursor = .POINTING_HAND
+			if rl.IsMouseButtonPressed(.LEFT) {
+				ui.menu_result = i
+				ui.menu_result_of = ui.menu.owner
+			}
+		}
+		text_fitted(inset(row, 12, 0), item)
+	}
+	if rl.IsMouseButtonPressed(.LEFT) || rl.IsKeyPressed(.ESCAPE) { ui.menu_open = false }
+}
+
+shadow :: proc(r: rl.Rectangle, radius: f32) {
+	for i in 1 ..= 6 { rounded(inset({r.x, r.y + 4, r.width, r.height}, -f32(i) * 2, -f32(i) * 2), fade(rl.BLACK, 0.012 if app.light else 0.045), radius + f32(i) * 2) }
+}
+
+// ---- Dialogs ----
+
+draw_dialog :: proc(w, h: f32) {
+	rl.DrawRectangleRec({0, 0, w, h}, fade(theme.bg, 0.6))
+	switch app.dialog {
+	case .None:
+	case .Auto_EQ:        draw_auto_eq_dialog(w, h)
+	case .Crossfeed:      draw_crossfeed_dialog(w, h)
+	case .Preset_Source:  draw_preset_source_dialog(w, h)
+	case .Engine:         draw_engine_dialog(w, h)
+	case .Settings:       draw_settings_dialog(w, h)
+	case .Stereo_Import:  draw_stereo_import_dialog(w, h)
+	}
+}
+
+dialog_frame :: proc(title: string, w, h, cw, ch: f32) -> rl.Rectangle {
+	r := rl.Rectangle{(w - cw) / 2, (h - ch) / 2, cw, ch}
+	shadow(r, 14)
+	rounded(r, theme.card, 14)
+	outline(r, theme.border, 14)
+	text({r.x + 20, r.y + 14, r.width - 40, 30}, title, theme.text, .Title)
+	return r
+}
+
+@(private="file")
+draw_crossfeed_dialog :: proc(w, h: f32) {
+	r := dialog_frame("Crossfeed", w, h, 500, 288)
+	y := r.y + 56
+	presets := []string{"Jan Meier", "Chu Moy", "Custom"}
+	selected := 2
+	if abs(app.monitor.cutoff_hz - 650) < 1 && abs(app.monitor.feed_db + 9.5) < 0.1 { selected = 0 }
+	if abs(app.monitor.cutoff_hz - 700) < 1 && abs(app.monitor.feed_db + 6) < 0.1 { selected = 1 }
+	if segmented({"cf-preset", 0}, {r.x + 20, y, r.width - 40, 36}, &selected, presets) {
+		switch selected {
+		case 0: app.monitor.cutoff_hz, app.monitor.feed_db = 650, -9.5
+		case 1: app.monitor.cutoff_hz, app.monitor.feed_db = 700, -6
+		}
+	}
+	y += 56
+	text({r.x + 20, y, 200, 18}, "Cutoff", theme.muted, .Small)
+	if number_field({"cf-cutoff", 0}, {r.x + 20, y + 20, 200, 34}, &app.monitor.cutoff_hz, 300, 2000, .Hertz) {}
+	text({r.x + 240, y, 200, 18}, "Opposite / direct", theme.muted, .Small)
+	if number_field({"cf-feed", 0}, {r.x + 240, y + 20, 200, 34}, &app.monitor.feed_db, -15, -1, .Decibels) {}
+	y += 74
+	if toggle({"cf-on", 0}, {r.x + 20, y, 200, 34}, &app.monitor.crossfeed, "Enable crossfeed") {}
+	if primary_button({"cf-close", 0}, {r.x + r.width - 140, y, 120, 34}, "Done") { app.dialog = .None }
+}
+
+@(private="file")
+draw_preset_source_dialog :: proc(w, h: f32) {
+	r := dialog_frame("Import preset", w, h, 460, 230)
+	text({r.x + 20, r.y + 50, r.width - 40, 22}, "At which sample rate were the filters designed?", theme.muted, .Small)
+	y := r.y + 90
+	rates := []int{44_100, 48_000, 96_000}
+	for rate, i in rates {
+		x := r.x + 20 + f32(i) * (r.width - 40) / 3
+		cell := rl.Rectangle{x + 4, y, (r.width - 40) / 3 - 8, 40}
+		label := fmt.tprintf("%d kHz", rate / 1000)
+		if button({"rate", i}, cell, label, app.pending_rate == f64(rate)) {
+			app.pending_rate = f64(rate)
+		}
+	}
+	y += 60
+	if button({"src-cancel", 0}, {r.x + 20, y, 120, 36}, "Cancel") {
+		set_string(&app.pending_preset, "")
+		app.dialog = .None
+	}
+	if primary_button({"src-ok", 0}, {r.x + r.width - 160, y, 140, 36}, "Import") {
+		import_pending_preset()
+		app.dialog = .None
+	}
+}
+
+// Everything about playback that is set once and then left alone.
+@(private="file")
+draw_settings_dialog :: proc(w, h: f32) {
+	r := dialog_frame("Settings", w, h, 460, 340)
+	x, y, width := r.x + 20, r.y + 58, r.width - 40
+	exclusive := app.output_config.exclusive
+	if toggle({"exclusive", 0}, {x, y, width, 30}, &exclusive, "Exclusive mode") {
+		config := app.output_config
+		config.exclusive, config.factor = exclusive, 1
+		configure_output(config)
+	}
+	y += 28
+	text({x, y, width, 18}, "Bypasses the Windows mixer. Other apps cannot use the device.", theme.muted, .Small)
+	y += 32
+	text({x, y, 140, 32}, "Upsampling filter")
+	names := filter_labels()
+	if choice, _ := dropdown({"filter", 0}, {x + 140, y, width - 140, 32}, names[int(app.output_config.filter)], names, boxed = true); choice >= 0 {
+		config := app.output_config
+		config.filter = audio.Filter_Length(choice)
+		configure_output(config)
+	}
+	y += 46
+	toggle({"mono", 0}, {x, y, width, 30}, &app.monitor.mono, "Mono")
+	y += 36
+	toggle({"invert", 0}, {x, y, width, 30}, &app.monitor.invert, "Invert polarity")
+	y += 36
+	headroom := !app.export_without_headroom
+	if toggle({"export-headroom", 0}, {x, y, width, 30}, &headroom, "Include Auto and AHR in exported preamp") { app.export_without_headroom = !headroom }
+	y += 48
+	if button({"settings-crossfeed", 0}, {x, y, 130, 36}, "Crossfeed…") { app.dialog = .Crossfeed }
+	if primary_button({"settings-close", 0}, {r.x + r.width - 140, y, 120, 36}, "Done") { app.dialog = .None }
+}

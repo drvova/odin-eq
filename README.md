@@ -1,0 +1,131 @@
+# EQ
+
+A system-wide parametric equalizer for Windows, written in Odin.
+
+## How it works
+
+    apps -> unused output device -> EQ (WASAPI loopback) -> your headphones
+
+No driver is needed. EQ then uses a second output device that you do not listen
+to, such as a monitor's audio output or a virtual cable. The optional driver in
+`driver/` provides its own device for this, clock-synced to your DAC and without
+resampling. It is experimental and has to be signed first; see `driver/README.md`.
+
+1. Set **Capture** to the unused device and **Play to** to your headphones.
+2. Press the power button at the top right.
+3. In Windows sound settings, make the unused device the default output and set
+   its volume to 100%. The captured level follows that volume. If the device has
+   speakers of its own, turn them down on the device itself.
+
+To go back to normal, set the Windows output to your headphones again. Closing EQ
+stops the audio path, so apps stay silent until you do.
+
+## Controls
+
+| Action | Input |
+| --- | --- |
+| Add a band | Double-click the graph |
+| Move a band | Drag its node |
+| Change Q | Mouse wheel over a node |
+| Turn a band on or off | Double-click its node, or click its power icon in the list |
+| Delete a band | Right-click its node, or Delete |
+| Edit a number | Click and type (`1.2k` works), or drag up and down; Shift is finer |
+| Bypass | Space |
+| Compare with a reference | **A/B**; choose the reference beside it |
+| Set a knob or slider | Drag; Shift is finer |
+| Undo, redo | Ctrl+Z, Ctrl+Y |
+| Open, save | Ctrl+O, Ctrl+S, or drop a file on the window (.wav loads as convolution) |
+
+## Processing
+
+    capture -> clock correction -> convolution -> upsampling -> tone -> EQ -> volume -> output
+
+All processing is 64-bit floating point. Convolution and upsampling come before the
+EQ, so EQ edits are heard at once even with a filter that delays audio by seconds.
+
+**Exclusive** bypasses the Windows mixer on the output side and drives the DAC at the
+chosen rate, with dither at the DAC's bit depth wherever samples need rounding. Other apps cannot use that device
+meanwhile, and the Windows volume may stop working, so EQ lowers its own volume to
+-30 dB when you turn it on.
+
+**Upsampling** needs exclusive mode and offers the rates your DAC accepts.
+
+| Filter | Taps at x4 / x8 / x16 | Transition at 48 kHz | Delay |
+| --- | --- | --- | --- |
+| Short | 8k / 16k / 32k | 215 Hz | 21 ms |
+| Long | 131k / 262k / 524k | 13.5 Hz | 341 ms |
+| Extreme | 1.8M / 3.7M / 7.3M | 1 Hz | 4.8 s |
+
+The delay is inherent to linear-phase filters of this length. Use Short for video,
+games and calls.
+
+**Convolution** loads mono or stereo WAV impulse responses (16, 24 or 32-bit PCM, 32
+or 64-bit float), converts them to the source rate and shows their response.
+
+**Finding peaks by ear**: play the tone, move the slider to one edge of a peak and
+press Start, move to the other edge and press End, then press Peak to cut it. For a
+dip, press Dip to fill it.
+
+**Auto-EQ** corrects a measurement toward a target. *Bands* adds ordinary filters you
+can edit. *Precise* makes a minimum-phase convolution filter that follows the
+measurement closely. Running it again replaces its own earlier result; your bands are
+either cleared or kept on top as extra tuning, as you choose. Changes you made to
+Auto-EQ's own bands are kept too, as separate bands.
+
+**Headroom**: *Auto* works out in advance how far your EQ could boost and lowers the
+trim by that much. *AHR* instead watches the output, turns it down just before it would
+clip and holds that level until you change something. With AHR alone the sound stays as
+loud as possible; with both, AHR only catches what Auto cannot foresee. AHR also counts
+peaks that a DAC reconstructs between samples, so it can turn down very loud masters by
+a decibel or two even without any EQ.
+
+**Your session** is saved within a few seconds of every change, in `%APPDATA%\OdinEQ`.
+
+**If another app blocks the input**: an app in exclusive mode locks every other app out
+of the captured device. The status bar names it when Windows can tell which one it is.
+Click the status for ways to free the device. EQ carries on by itself afterwards.
+
+**Tray icon**: click it to show the window, right-click it to choose the output, bypass,
+start or stop.
+
+## Files
+
+Presets use the Equalizer APO / AutoEq parametric text format, with left and right
+bands in one file. Tilt and contrast are written as shelf filters, so other apps apply
+them too. Settings decides whether the preamp includes what Auto and AHR currently apply.
+
+Measurements and targets are CSV or text files with frequency and level columns, shown
+as they are: compare a raw measurement with a raw target, not a compensated one.
+Measurement > Left and right measurements loads the two channels from separate files and keeps the
+level difference between them. Auto-EQ then corrects each channel on its own. Up to six
+more headphones can be shown with the same EQ applied.
+
+Save as WAV, in the preset menu, writes the precise filter together with your bands and preamp for
+Roon, HQPlayer and other convolvers: one 32-bit float file per sample rate from 44.1 to
+192 kHz. Mid and side bands don't fit a stereo WAV and are left out.
+
+## Build
+
+Requires Odin and the Visual Studio 2022 C++ build tools.
+
+    build.bat          build\eq.exe
+    build.bat run      build and launch
+    build.bat test     run the tests
+
+## Layout
+
+- `src/dsp`: filters, FFT convolution, upsampling, presets, curves. No device or UI code.
+- `src/audio`: capture, clock correction, shared and exclusive output, tone generator.
+- `driver`: the optional virtual output device (C++, Windows Driver Kit).
+- `src`: application state and interface (raylib).
+- `src/assets`: Instrument Sans (OFL) and Lucide icons (ISC), built into the exe.
+
+## Limits
+
+- Without the driver the input side is not bit-perfect. Apps play through the Windows
+  mixer of the captured device, and because that device and your DAC run on separate
+  clocks, EQ resamples very slightly to keep them together.
+- The minimum delay is about 65 ms.
+- Up to 512 bands.
+- The EQ runs at the output rate. Bands close to 20 kHz therefore have a slightly
+  different shape with upsampling on than in tools that run at 48 kHz.

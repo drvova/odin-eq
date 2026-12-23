@@ -1,0 +1,90 @@
+package main
+
+import "base:runtime"
+import win "core:sys/windows"
+import rl "vendor:raylib"
+
+// The top bar replaces the system title bar. The window keeps its native styles,
+// so snapping, shadows and the maximise animation still come from Windows.
+
+@(private="file") original_proc: win.WNDPROC
+@(private="file") last_bar_press: f64
+
+@(private="file")
+handle :: proc() -> win.HWND { return win.HWND(rl.GetWindowHandle()) }
+
+window_init_frame :: proc() {
+	hwnd := handle()
+	original_proc = transmute(win.WNDPROC)win.SetWindowLongPtrW(hwnd, win.GWLP_WNDPROC, transmute(win.LONG_PTR)win.WNDPROC(frame_proc))
+	margins := win.MARGINS{0, 0, 1, 0} // a non-empty frame keeps the window shadow
+	win.DwmExtendFrameIntoClientArea(hwnd, &margins)
+	win.SetWindowPos(hwnd, nil, 0, 0, 0, 0, win.SWP_FRAMECHANGED | win.SWP_NOMOVE | win.SWP_NOSIZE | win.SWP_NOZORDER | win.SWP_NOACTIVATE)
+}
+
+@(private="file")
+border_px :: proc "contextless" (hwnd: win.HWND) -> i32 {
+	dpi := win.GetDpiForWindow(hwnd)
+	return win.GetSystemMetricsForDpi(win.SM_CYSIZEFRAME, dpi) + win.GetSystemMetricsForDpi(win.SM_CXPADDEDBORDER, dpi)
+}
+
+@(private="file")
+frame_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, lparam: win.LPARAM) -> win.LRESULT {
+	context = runtime.default_context()
+	switch msg {
+	case win.WM_NCCALCSIZE:
+		if wparam == 0 { break }
+		if win.IsZoomed(hwnd) {
+			// A maximised window overhangs the screen by its border.
+			area := &(^win.NCCALCSIZE_PARAMS)(uintptr(lparam)).rgrc[0]
+			b := border_px(hwnd)
+			area.left += b; area.top += b; area.right -= b; area.bottom -= b
+		}
+		return 0
+	case win.WM_NCHITTEST:
+		if win.IsZoomed(hwnd) { return win.HTCLIENT }
+		x, y := i32(i16(lparam & 0xFFFF)), i32(i16((lparam >> 16) & 0xFFFF))
+		r: win.RECT
+		win.GetWindowRect(hwnd, &r)
+		b := border_px(hwnd)
+		left, right, top, bottom := x < r.left + b, x >= r.right - b, y < r.top + b, y >= r.bottom - b
+		switch {
+		case top && left:     return win.HTTOPLEFT
+		case top && right:    return win.HTTOPRIGHT
+		case bottom && left:  return win.HTBOTTOMLEFT
+		case bottom && right: return win.HTBOTTOMRIGHT
+		case left:            return win.HTLEFT
+		case right:           return win.HTRIGHT
+		case top:             return win.HTTOP
+		case bottom:          return win.HTBOTTOM
+		}
+		return win.HTCLIENT
+	}
+	return win.CallWindowProcW(original_proc, hwnd, msg, wparam, lparam)
+}
+
+// Call after the bar's widgets, so that a press on one of them is already claimed.
+window_drag_area :: proc(r: rl.Rectangle) {
+	if !hovered(r) || !rl.IsMouseButtonPressed(.LEFT) { return }
+	now := rl.GetTime()
+	if now - last_bar_press < 0.35 {
+		last_bar_press = 0
+		window_toggle_maximized()
+		return
+	}
+	last_bar_press = now
+	hwnd := handle()
+	win.ReleaseCapture()
+	win.SendMessageW(hwnd, win.WM_NCLBUTTONDOWN, win.HTCAPTION, 0) // returns when the move ends
+	win.PostMessageW(hwnd, win.WM_LBUTTONUP, 0, 0)                 // the move swallowed the real one
+}
+
+window_maximized :: proc() -> bool { return bool(win.IsZoomed(handle())) }
+
+window_toggle_maximized :: proc() {
+	win.ShowWindow(handle(), win.SW_RESTORE if window_maximized() else win.SW_MAXIMIZE)
+}
+
+window_minimize :: proc() { win.ShowWindow(handle(), win.SW_MINIMIZE) }
+
+// Goes through the system, so that anything listening for a close still sees it.
+window_close :: proc() { win.PostMessageW(handle(), win.WM_CLOSE, 0, 0) }

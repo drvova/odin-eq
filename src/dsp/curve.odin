@@ -1,0 +1,85 @@
+package dsp
+
+import "core:math"
+import "core:slice"
+import "core:strings"
+
+Point :: struct { freq, db: f64 }
+
+// A measured or target frequency response, sorted by frequency and shifted so its
+// midrange averages 0 dB.
+Curve :: []Point
+
+// Accepts rows of "frequency, level[, ...]" separated by comma, semicolon or
+// whitespace. Rows that do not start with two numbers (headers, comments) are
+// ignored. Fails when fewer than two usable rows remain.
+curve_parse :: proc(text: string, allocator := context.allocator) -> (curve: Curve, ok: bool) {
+	curve = curve_read(text, allocator) or_return
+	curve_shift(curve, -curve_level(curve))
+	return curve, true
+}
+
+// Left and right measurements of one headphone. Both move by the same amount, so a
+// level difference between the channels survives.
+curve_parse_pair :: proc(left, right: string, allocator := context.allocator) -> (pair: [2]Curve, ok: bool) {
+	pair[0] = curve_read(left, allocator) or_return
+	pair[1], ok = curve_read(right, allocator)
+	if !ok {
+		delete(pair[0], allocator)
+		return {}, false
+	}
+	shift := -(curve_level(pair[0]) + curve_level(pair[1])) / 2
+	for curve in pair { curve_shift(curve, shift) }
+	return pair, true
+}
+
+@(private="file")
+curve_read :: proc(text: string, allocator := context.allocator) -> (curve: Curve, ok: bool) {
+	points := make([dynamic]Point, allocator)
+	it := text
+	for line in strings.split_lines_iterator(&it) {
+		cells := strings.fields_proc(line, proc(r: rune) -> bool {
+			return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '"'
+		}, context.temp_allocator)
+		if len(cells) < 2 { continue }
+		freq  := parse_number(cells[0]) or_continue
+		level := parse_number(cells[1]) or_continue
+		if !(freq > 0) || math.is_inf(freq) || math.is_nan(level) || math.is_inf(level) { continue }
+		append(&points, Point{freq, level})
+	}
+	if len(points) < 2 {
+		delete(points)
+		return nil, false
+	}
+	slice.sort_by(points[:], proc(a, b: Point) -> bool { return a.freq < b.freq })
+	return points[:], true
+}
+
+// Average over the midrange, 300 Hz to 3 kHz.
+@(private="file")
+curve_level :: proc(curve: Curve) -> (mean: f64) {
+	STEPS :: 64
+	for i in 0 ..< STEPS {
+		mean += curve_at(curve, 300 * math.pow(f64(10), f64(i) / (STEPS - 1))) / STEPS
+	}
+	return
+}
+
+@(private="file")
+curve_shift :: proc(curve: Curve, db: f64) {
+	for &p in curve { p.db += db }
+}
+
+// Interpolates over log frequency and holds the end values outside the data.
+curve_at :: proc(c: Curve, freq: f64) -> f64 {
+	if freq <= c[0].freq { return c[0].db }
+	if freq >= c[len(c) - 1].freq { return c[len(c) - 1].db }
+	lo, hi := 0, len(c) - 1
+	for hi - lo > 1 {
+		mid := (lo + hi) / 2
+		if c[mid].freq <= freq { lo = mid } else { hi = mid }
+	}
+	a, b := c[lo], c[hi]
+	t := math.ln(freq / a.freq) / math.ln(b.freq / a.freq)
+	return a.db + (b.db - a.db) * t
+}

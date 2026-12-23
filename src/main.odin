@@ -1,0 +1,505 @@
+package main
+
+import "core:fmt"
+import "core:math"
+import "core:strings"
+import win "core:sys/windows"
+import rl "vendor:raylib"
+
+import "audio"
+import "dsp"
+
+Dialog :: enum { None, Auto_EQ, Crossfeed, Preset_Source, Engine, Settings, Stereo_Import }
+Group  :: struct { active: bool, start, end: dsp.Band, members: [dsp.MAX_BANDS]bool }
+
+// Another headphone shown on the graph for comparison.
+Overlay :: struct { name: string, curve: dsp.Curve } // both owned
+MAX_OVERLAYS :: 6
+
+Comparison :: struct {
+	enabled:     bool, // show the Compare row
+	reference:   dsp.State,
+	reference_name: string, // owned; "" when the reference is no EQ
+	program:     dsp.Program,
+	preamp_db:   f64,
+	listen_b:    bool, // play the reference instead of the current
+	match:       bool, // level-match compared curves
+	offset:      f64,  // dB applied to the reference while matching
+	delta:       f64,  // measured match correction, informational
+}
+
+App :: struct {
+	engine:          ^audio.Engine,
+	source, output:  string, // device names, owned
+	source_caps:     audio.Capabilities,
+	output_caps:     audio.Capabilities,
+	output_config:   audio.Output_Config,
+	refresh_devices: bool,
+	block:           Input_Block,
+
+	eq:              dsp.State,
+	selected:        int, // band index or -1
+	multi:           [dsp.MAX_BANDS]bool, // additional selection for group edits
+	group:           Group,
+	channel:         dsp.Channel, // editor channel (Both / Left / Right / Mid / Side)
+	bypass:          bool,
+	inspect:         bool, // audition only the selected band's area
+	volume_db:       f64,
+	monitor:         audio.Monitor,
+	compare:         Comparison,
+	tone:            audio.Tone,
+	tone_open:       bool,
+	dialog:          Dialog,
+	light:           bool,
+	list_hidden:     bool,
+	preset_name:     string, // owned; display only
+	marks:           [2]f64, // tone frequencies marking a peak or dip; 0 when unset
+	impulse:         dsp.Impulse,
+	impulse_path:    string, // owned
+	precise:         bool, // `impulse` was made by Auto-EQ, not loaded from a file
+	measurement:     dsp.Curve, // left channel only while `right` is set
+	right:           dsp.Curve, // nil unless the channels were measured separately
+	overlays:        [dynamic]Overlay,
+	import_paths:    [2]string, // owned; files chosen in the left/right import dialog
+	target:          dsp.Curve,
+	measurement_name, target_name: string, // owned
+	fit_limit:       f64,
+	fit_bands:       f64,
+	fit_replace:     bool, // dialog choice: true clears before fitting
+	fit_precise:     bool, // dialog choice: a convolution filter instead of bands
+	export_without_headroom: bool, // leave the automatic preamp out of saved presets
+	pending_preset:  string, // owned; path awaiting the sample-rate dialog
+	pending_rate:    f64,
+	pending_skipped: int,
+
+	// Derived from `eq` whenever it changes.
+	program:         dsp.Program,
+	preamp_db:       f64,
+	compiled:        Compile_Key,
+
+	// history[cursor] is the last committed state.
+	history:         [dynamic]dsp.State,
+	cursor:          int,
+
+	graph:           Graph,
+	list_scroll:     f32,
+	meter_in:        f32,
+	meter_out:       f32,
+	clip_until:      f64,
+	message:         string, // owned; "" shows the engine status
+	message_until:   f64,
+	message_is_warning: bool,
+}
+
+// Everything the audio thread's settings depend on.
+Compile_Key :: struct {
+	eq:       dsp.State,
+	rate:     f64,
+	bypass:   bool,
+	tone:     audio.Tone,
+	volume:   f64,
+	monitor:  audio.Monitor,
+	listen_b: bool,
+	match:    bool,
+	offset:   f64,
+	// Bumped when audio starts or the impulse changes, which the fields above miss.
+	revision: int,
+}
+
+app: App
+revision: int
+
+main :: proc() {
+	rl.SetTraceLogLevel(.WARNING)
+	// Opt the process into per-monitor DPI awareness so that WindowScaleDPI
+	// reports the real display scale instead of the system default. Combined
+	// with WINDOW_HIGHDPI below, the backbuffer is sized in physical pixels
+	// and `GetRenderWidth` / `GetRenderHeight` is the honest layout frame.
+	when ODIN_OS == .Windows {
+		if !bool(win.SetProcessDpiAwarenessContext(win.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) {
+			win.SetProcessDPIAware()
+		}
+	}
+	rl.SetConfigFlags({.WINDOW_RESIZABLE, .WINDOW_HIGHDPI, .MSAA_4X_HINT, .VSYNC_HINT})
+	rl.InitWindow(1400, 860, "Odin EQ")
+	defer rl.CloseWindow()
+	window_init_frame()
+	rl.SetExitKey(.KEY_NULL)
+	rl.SetTargetFPS(60)
+
+	app.selected = -1
+	app.graph.range_db = 20
+	app.graph.all_curves = true
+	app.fit_limit, app.fit_bands = 6, 8
+	app.monitor.cutoff_hz, app.monitor.feed_db = 650, -9.5
+	app.compare.reference.auto_preamp = true
+	app.tone = {freq = 1000, level_db = -30}
+	app.output_config.factor = 1
+	app.engine = new(audio.Engine)
+	if error := audio.engine_init(app.engine); error != "" { warn("%s", error) }
+	defer audio.engine_destroy(app.engine)
+
+	resume := session_load()
+	set_theme(app.light)
+	query_capabilities()
+	append(&app.history, app.eq)
+	compile()
+	if resume { start_audio() }
+	defer session_save()
+	tray_init()
+	defer tray_destroy()
+
+	was_focused := true
+	for !rl.WindowShouldClose() {
+		if tray_update() { break }
+		focused := rl.IsWindowFocused()
+		if app.refresh_devices || (focused && !was_focused) {
+			// The Windows default output may have changed while the user was away.
+			refresh_devices()
+			app.refresh_devices = false
+		}
+		was_focused = focused
+
+		if app.engine.running && !audio.engine_healthy(app.engine) {
+			// Usually a device moved to another sample rate: follow it.
+			stop_audio()
+			refresh_devices()
+			start_audio()
+			if !audio_wanted() { warn("Audio stopped because a device was disconnected or changed.") }
+		}
+		block_update()
+		if app.message != "" && rl.GetTime() > app.message_until { set_string(&app.message, "") }
+
+		if app.dialog == .None { handle_dropped_files() }
+		shortcuts()
+		update_meters()
+		draw()
+		compile()
+		commit_history()
+		session_autosave()
+		free_all(context.temp_allocator)
+	}
+}
+
+draw :: proc() {
+	TOP    :: 57
+	HEADER :: 95
+	SIDE   :: 331
+	DOCK   :: 116
+	STATUS :: 32
+	rl.BeginDrawing()
+	rl.ClearBackground(theme.bg)
+	ui_begin()
+	ui.blocked = app.dialog != .None
+	w, h := ui.width, ui.height
+	main_width := w if app.list_hidden else w - SIDE
+	base := h - DOCK - STATUS
+	if app.tone_open { base -= TONE_HEIGHT }
+
+	plot := rl.Rectangle{46, TOP + HEADER, main_width - 72, base - TOP - HEADER - 41}
+	graph(plot)
+	graph_header({0, TOP, main_width, HEADER}, plot)
+	if !app.list_hidden { band_list({main_width, TOP, SIDE, base - TOP}) }
+	if app.tone_open { tone_row({0, base, w, TONE_HEIGHT}) }
+	bottom_dock({0, h - DOCK - STATUS, w, DOCK})
+	status_bar({0, h - STATUS, w, STATUS})
+	top_bar({0, 0, w, TOP})
+	ui.blocked = false
+	if app.dialog != .None { draw_dialog(w, h) }
+	ui_end()
+	rl.EndDrawing()
+}
+
+shortcuts :: proc() {
+	if ui_typing() || ui.menu_open { return }
+	if rl.IsKeyPressed(.ESCAPE) {
+		if app.dialog != .None { app.dialog = .None } else { select_band(-1) }
+		return
+	}
+	if app.dialog != .None { return }
+	if rl.IsKeyDown(.LEFT_CONTROL) || rl.IsKeyDown(.RIGHT_CONTROL) {
+		shift := rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT)
+		switch {
+		case rl.IsKeyPressed(.Z): if shift { redo() } else { undo() }
+		case rl.IsKeyPressed(.Y): redo()
+		case rl.IsKeyPressed(.O): open_preset()
+		case rl.IsKeyPressed(.S): save_preset()
+		case rl.IsKeyPressed(.A): select_all()
+		}
+		return
+	}
+	if rl.IsMouseButtonDown(.LEFT) { return }
+	switch {
+	case rl.IsKeyPressed(.DELETE): delete_selection()
+	case rl.IsKeyPressed(.SPACE):  toggle_bypass()
+	case rl.IsKeyPressed(.M):      app.monitor.mute = !app.monitor.mute
+	case rl.IsKeyPressed(.B):      toggle_comparison()
+	case rl.IsKeyPressed(.T):      toggle_tone_panel()
+	case rl.IsKeyPressed(.I):      app.inspect = app.selected >= 0 && !app.inspect
+	case rl.IsKeyPressed(.L):      cycle_theme()
+	}
+}
+
+// ---- Editing ----
+
+add_band :: proc(freq, gain: f64, q := 1.0, channel := dsp.Channel(999)) {
+	ch := app.channel if channel == dsp.Channel(999) else channel
+	index, ok := dsp.band_add(&app.eq, {type = .Peak, channel = ch, enabled = true, freq = freq, gain = gain, q = q})
+	if !ok { warn("The limit of %d bands is reached.", dsp.MAX_BANDS); return }
+	select_band(index)
+	app.list_scroll = max(0, f32(app.eq.count) * BAND_ROW - 120)
+}
+
+remove_band :: proc(index: int) {
+	for i in index ..< app.eq.count - 1 { app.multi[i] = app.multi[i + 1] }
+	app.multi[app.eq.count - 1] = false
+	dsp.band_remove(&app.eq, index)
+	if app.selected == index { select_band(-1) } else if app.selected > index { app.selected -= 1 }
+}
+
+select_band :: proc(index: int) {
+	app.selected = index
+	for &b in app.multi { b = false }
+	if index >= 0 { app.multi[index] = true }
+}
+
+select_all :: proc() {
+	for i in 0 ..< app.eq.count { app.multi[i] = true }
+	if app.eq.count > 0 && app.selected < 0 { app.selected = 0 }
+}
+
+delete_selection :: proc() {
+	any_marked := false
+	for i in 0 ..< app.eq.count { if app.multi[i] { any_marked = true; break } }
+	if !any_marked {
+		if app.selected >= 0 { remove_band(app.selected) }
+		return
+	}
+	// Removing shifts indices; walk from the end.
+	for i := app.eq.count - 1; i >= 0; i -= 1 {
+		if app.multi[i] { dsp.band_remove(&app.eq, i) }
+	}
+	for &b in app.multi { b = false }
+	select_band(-1)
+}
+
+toggle_bypass :: proc() {
+	app.bypass = !app.bypass
+	app.inspect = app.inspect && !app.bypass
+}
+
+toggle_comparison :: proc() {
+	app.compare.enabled = !app.compare.enabled
+	if !app.compare.enabled { app.compare.listen_b = false }
+}
+
+set_reference :: proc(state: dsp.State, name: string) {
+	app.compare.reference = state
+	set_string(&app.compare.reference_name, name)
+	revision += 1
+}
+
+reset_eq :: proc() {
+	app.eq = {auto_preamp = true}
+	select_band(-1)
+	set_string(&app.preset_name, "")
+}
+
+toggle_tone_panel :: proc() { app.tone_open = !app.tone_open }
+
+inspecting :: proc() -> bool { return app.inspect && app.selected >= 0 && !app.bypass }
+
+// Records one undo step per finished gesture rather than one per frame.
+commit_history :: proc() {
+	if rl.IsMouseButtonDown(.LEFT) || app.eq == app.history[app.cursor] { return }
+	LIMIT :: 200
+	resize(&app.history, app.cursor + 1)
+	append(&app.history, app.eq)
+	if len(app.history) > LIMIT { ordered_remove(&app.history, 0) }
+	app.cursor = len(app.history) - 1
+}
+
+undo :: proc() { step_history(-1) }
+redo :: proc() { step_history(+1) }
+
+@(private="file")
+step_history :: proc(step: int) {
+	next := app.cursor + step
+	if next < 0 || next >= len(app.history) { return }
+	app.cursor = next
+	app.eq = app.history[next]
+	// The precise filter took the place of the Auto-EQ bands that are back now.
+	if app.precise {
+		for b in app.eq.bands[:app.eq.count] { if b.fitted { unload_impulse(); break } }
+	}
+	select_band(-1)
+	set_string(&app.preset_name, "")
+}
+
+// ---- Audio ----
+
+display_rate :: proc() -> f64 {
+	return app.engine.sample_rate if app.engine.running else 48_000
+}
+
+compile :: proc() {
+	monitor := app.monitor
+	if inspecting() {
+		band := &app.eq.bands[app.selected]
+		monitor.inspect_hz, monitor.inspect_q = band.freq, band.q
+	}
+	c := &app.compare
+	key := Compile_Key{app.eq, display_rate(), app.bypass, app.tone, app.volume_db, monitor, c.listen_b, c.match, c.offset, revision}
+	if key == app.compiled { return }
+	rebuild := key.rate != app.compiled.rate || key.revision != app.compiled.revision
+	if rebuild || key.eq != app.compiled.eq {
+		app.program, app.preamp_db = dsp.program_make(&app.eq, key.rate, &app.impulse)
+	}
+	if rebuild || c.reference != app.compiled.eq {
+		c.program, c.preamp_db = dsp.program_make(&c.reference, key.rate, &app.impulse)
+	}
+	if key.match {
+		c.delta = reference_level_db() - current_level_db()
+	}
+	app.compiled = key
+	if app.engine.running {
+		program := &app.program
+		if c.enabled && c.listen_b { program = &c.program }
+		program.bypass = app.bypass
+		program.gain = math.pow(10, listening_preamp() / 20)
+		audio.engine_publish(app.engine, program, app.tone, app.volume_db, monitor)
+	}
+}
+
+// The reference's preamp plus the user's optional offset (dB).
+listening_preamp :: proc() -> f64 {
+	c := &app.compare
+	if !c.enabled || !c.listen_b { return app.preamp_db }
+	if c.match { return c.preamp_db + c.delta + c.offset }
+	return c.preamp_db
+}
+
+// Average absolute response across the audible band, in dB. A cheap proxy that
+// matches a sweep's integrated level closely enough for the Match knob.
+@(private="file")
+current_level_db  :: proc() -> f64 { return program_level(&app.program) }
+@(private="file")
+reference_level_db :: proc() -> f64 { return program_level(&app.compare.program) }
+
+@(private="file")
+program_level :: proc(p: ^dsp.Program) -> (db: f64) {
+	STEPS :: 64
+	fs := display_rate()
+	for i in 0 ..< STEPS {
+		f := dsp.FREQ_MIN * math.pow(dsp.FREQ_MAX / dsp.FREQ_MIN, f64(i) / (STEPS - 1))
+		left, right := dsp.program_response_db(p, 0, f, fs), dsp.program_response_db(p, 1, f, fs)
+		mid, side := dsp.program_response_db(p, 2, f, fs), dsp.program_response_db(p, 3, f, fs)
+		db += (max(left, right) + max(mid, side)) / f64(STEPS)
+	}
+	return
+}
+
+start_audio :: proc() {
+	if app.source == "" || app.output == "" { warn("Choose a device to capture and a device to play to first."); return }
+	if error := audio.engine_start(app.engine, app.source, app.output, app.output_config, &app.impulse); error != "" {
+		if block_detect() { app.block.waiting = true } else { block_clear(); warn("%s", error) }
+		return
+	}
+	block_clear()
+	revision += 1
+}
+
+stop_audio :: proc() {
+	audio.engine_stop(app.engine)
+	block_clear()
+}
+
+restart_audio :: proc() {
+	if audio_wanted() { stop_audio(); start_audio() }
+}
+
+choose_device :: proc(slot: ^string, name: string) {
+	set_string(slot, name)
+	query_capabilities()
+	running := audio_wanted()
+	stop_audio() // so that source_rate() describes the new device
+	if app.output_config.factor > 1 && !factor_supported(app.output_config.factor) {
+		app.output_config.factor = 1
+		note("Upsampling was turned off because this device does not support the rate.")
+	}
+	if running { start_audio() }
+}
+
+configure_output :: proc(config: audio.Output_Config) {
+	// Exclusive mode can bypass the Windows volume, so a level that was comfortable
+	// before could be dangerously loud now.
+	SAFE_VOLUME_DB :: -30
+	if config.exclusive && !app.output_config.exclusive && app.volume_db > SAFE_VOLUME_DB {
+		app.volume_db = SAFE_VOLUME_DB
+		note("Volume set to −30 dB, because exclusive mode can ignore the Windows volume. Raise it slowly.")
+	}
+	app.output_config = config
+	restart_audio()
+}
+
+impulse_changed :: proc() {
+	revision += 1
+	restart_audio()
+}
+
+refresh_devices :: proc() {
+	if error := audio.engine_refresh_devices(app.engine); error != "" { warn("%s", error) }
+	query_capabilities()
+}
+
+query_capabilities :: proc() {
+	app.source_caps, app.output_caps = {}, {}
+	if d, ok := audio.engine_find_device(app.engine, app.source); ok { app.source_caps = audio.capabilities_query(d) }
+	if d, ok := audio.engine_find_device(app.engine, app.output); ok { app.output_caps = audio.capabilities_query(d) }
+}
+
+// The rate being captured, or the one to expect while stopped.
+source_rate :: proc() -> int {
+	return int(app.engine.source_rate) if app.engine.running else app.source_caps.mix_rate
+}
+
+factor_supported :: proc(factor: int) -> bool {
+	return audio.supports_exclusive(&app.output_caps, source_rate() * factor)
+}
+
+source_is_default :: proc() -> bool {
+	device, ok := audio.engine_find_device(app.engine, app.source)
+	return ok && device.is_default
+}
+
+// ---- Messages ----
+
+set_string :: proc(slot: ^string, value: string) {
+	if slot^ != "" { delete(slot^) }
+	slot^ = "" if value == "" else strings.clone(value)
+}
+
+note :: proc(format: string, args: ..any) {
+	set_string(&app.message, fmt.aprintf(format, ..args))
+	app.message_is_warning = false
+	app.message_until = rl.GetTime() + 4
+}
+
+warn :: proc(format: string, args: ..any) {
+	set_string(&app.message, fmt.aprintf(format, ..args))
+	app.message_is_warning = true
+	app.message_until = rl.GetTime() + 6
+}
+
+// Colour from the band's stable slot, so dragging bands keeps each its colour.
+band_color :: proc(b: dsp.Band) -> rl.Color {
+	return theme.bands[b.slot % len(theme.bands)]
+}
+
+// Appends every band of `other` (channel-respecting) after the current ones.
+merge_state :: proc(other: ^dsp.State) {
+	for b in other.bands[:other.count] { dsp.band_add(&app.eq, b) }
+	if other.tilt != 0 { app.eq.tilt = other.tilt }
+	if other.contrast != 0 { app.eq.contrast = other.contrast }
+	app.eq.tilt_range = other.tilt_range
+}

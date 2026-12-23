@@ -1,0 +1,556 @@
+package main
+
+import "core:fmt"
+import "core:math"
+import rl "vendor:raylib"
+
+import "dsp"
+
+NODE_RADIUS :: 10
+SELECTED_RADIUS :: 13
+Q_ARROW_OFFSET :: 34 // pixels horizontally from the node
+
+Graph :: struct {
+	range_db:     f64,
+	drag_offset:  rl.Vector2,
+	dragging:     bool,
+	q_dragging:   bool,
+	q_press_x:    f32,
+	q_press_q:    f64,
+	last_press:   f64,
+	last_pos:     rl.Vector2,
+	all_curves:   bool,
+	// Drag-select
+	selecting:    bool,
+	sel_start:    rl.Vector2,
+	sel_now:      rl.Vector2,
+}
+
+graph_x :: proc(plot: rl.Rectangle, freq: f64) -> f32 {
+	return plot.x + plot.width * f32(math.ln(freq / dsp.FREQ_MIN) / math.ln(f64(dsp.FREQ_MAX) / dsp.FREQ_MIN))
+}
+
+graph_freq :: proc(plot: rl.Rectangle, x: f32) -> f64 {
+	return dsp.FREQ_MIN * math.pow(f64(dsp.FREQ_MAX) / dsp.FREQ_MIN, f64((x - plot.x) / plot.width))
+}
+
+graph_y :: proc(plot: rl.Rectangle, db: f64) -> f32 {
+	return plot.y + plot.height * f32(0.5 - db / (2 * app.graph.range_db))
+}
+
+graph_db :: proc(plot: rl.Rectangle, y: f32) -> f64 {
+	return (0.5 - f64((y - plot.y) / plot.height)) * 2 * app.graph.range_db
+}
+
+graph :: proc(plot: rl.Rectangle) {
+	card := card_area(plot)
+	graph_input(plot, card)
+	draw_grid(plot)
+	rl.BeginScissorMode(i32(plot.x), i32(plot.y), i32(plot.width), i32(plot.height))
+	draw_curves(plot)
+	draw_selection_overlay(plot)
+	rl.EndScissorMode()
+	draw_legend(plot)
+	draw_crosshair(plot)
+	draw_nodes(plot)
+	draw_q_arrows(plot)
+	if app.selected >= 0 { band_card(card_area(plot), app.selected) }
+}
+
+// Empty without a selection. Moves to the top when the band's node would be covered.
+@(private="file")
+card_area :: proc(plot: rl.Rectangle) -> rl.Rectangle {
+	if app.selected < 0 { return {} }
+	W, H, MARGIN :: 453, 121, 13
+	r := rl.Rectangle{plot.x + (plot.width - W) / 2, plot.y + plot.height - H - MARGIN, W, H}
+	node := node_pos(plot, app.eq.bands[app.selected])
+	if rl.CheckCollisionPointRec(node, inset(r, -Q_ARROW_OFFSET - 10, -24)) { r.y = plot.y + MARGIN }
+	return r
+}
+
+// The selected band's editor, floating over the plot.
+@(private="file")
+band_card :: proc(r: rl.Rectangle, i: int) {
+	b := &app.eq.bands[i]
+	color := band_color(b^)
+	shadow(r, 14)
+	rounded(r, theme.card, 14)
+	outline(r, theme.border, 14)
+	rl.DrawRectangleRec({r.x + r.width / 2 - 21, r.y, 42, 2}, color)
+
+	text({r.x + 14, r.y + 11, 40, 28}, fmt.tprintf("%02d", i + 1), color, .Title, .Center)
+	if icon_button({"card-power", i}, {r.x + 61, r.y + 11, 28, 28}, .Power, "Turn off" if b.enabled else "Turn on", theme.text if b.enabled else theme.faint) {
+		b.enabled = !b.enabled
+	}
+	if icon_button({"inspect", 0}, {r.x + 102, r.y + 11, 28, 28}, .Ear, "Hear only this band's range (I)", color if app.inspect else theme.muted) {
+		app.inspect = !app.inspect
+	}
+
+	types := rl.Rectangle{r.x + 13, r.y + 45, 123, 32}
+	rounded(types, theme.well, 6)
+	for type, j in ([3]dsp.Filter_Type{.Low_Shelf, .Peak, .High_Shelf}) {
+		cell := rl.Rectangle{types.x + 1.5 + f32(j) * 40, types.y + 2, 40, 28}
+		on := b.type == type
+		if pressed, _ := segment({"card-type", j}, cell, on, color); pressed { b.type = type }
+		shape := inset(cell, 11, 6)
+		if type == .Peak { shape.y += 5 }
+		draw_filter_shape(shape, type, 10 if type == .Peak else 5, 1.2, color if on else theme.muted, 1.8)
+	}
+	@(static, rodata) channels := [5]dsp.Channel{.Both, .Left, .Right, .Mid, .Side}
+	@(static, rodata) names := [5]string{"", "L", "R", "M", "S"}
+	for channel, j in channels {
+		cell := rl.Rectangle{r.x + 13 + f32(j) * 24.6, r.y + 84, 24.6, 25}
+		on := b.channel == channel
+		pressed, hot := segment({"card-channel", j}, cell, on, color)
+		if pressed { b.channel = channel }
+		tint := color if on else (theme.text if hot else theme.muted)
+		if channel == .Both { icon({cell.x + cell.width / 2, cell.y + cell.height / 2}, .Link, tint, 14) } else { text(cell, names[j], tint, .Label, .Center) }
+	}
+	rule(r.x + 149, r.y + 12, r.y + 109)
+
+	for label, j in ([3]string{"FREQ", "GAIN", "Q"}) {
+		box := rl.Rectangle{r.x + 161 + f32(j) * 95.5, r.y + 84, 88, 25}
+		centre := rl.Vector2{box.x + 44, r.y + 54}
+		text({box.x, r.y + 8, box.width, 20}, label, theme.muted, .Label, .Center)
+		switch j {
+		case 0:
+			knob({"card-knob", j}, centre, 22, &b.freq, dsp.FREQ_MIN, dsp.FREQ_MAX, dsp.FREQ_MIN, .Logarithmic, color)
+			number_field({"card-value", j}, box, &b.freq, dsp.FREQ_MIN, dsp.FREQ_MAX, .Hertz)
+		case 1:
+			knob({"card-knob", j}, centre, 22, &b.gain, -dsp.GAIN_MAX, dsp.GAIN_MAX, 0, .Linear, color)
+			number_field({"card-value", j}, box, &b.gain, -dsp.GAIN_MAX, dsp.GAIN_MAX, .Decibels)
+		case 2:
+			knob({"card-knob", j}, centre, 22, &b.q, dsp.Q_MIN, dsp.Q_MAX, dsp.Q_MIN, .Logarithmic, color)
+			number_field({"card-value", j}, box, &b.q, dsp.Q_MIN, dsp.Q_MAX, .Plain)
+		}
+	}
+	// Last, because it invalidates `b`.
+	if icon_button({"card-delete", i}, {r.x + r.width - 30, r.y + 5, 24, 24}, .Trash, "Delete (Del)", size = 15) { remove_band(i) }
+}
+
+// Labels under the selected band's own readout fade so the two never collide.
+@(private="file")
+draw_grid :: proc(plot: rl.Rectangle) {
+	selected: rl.Vector2 = {-1000, -1000}
+	if app.selected >= 0 { selected = node_pos(plot, app.eq.bands[app.selected]) }
+
+	bottom := plot.y + plot.height
+	for decade in ([]f64{10, 100, 1000, 10_000}) {
+		for m in 1 ..= 9 {
+			f := decade * f64(m)
+			if f < dsp.FREQ_MIN || f > dsp.FREQ_MAX { continue }
+			x := graph_x(plot, f)
+			rl.DrawRectangleRec({x, plot.y, 1, plot.height}, theme.grid_major if m == 1 else theme.grid)
+			labelled := m <= 5 || f == 60
+			if decade == 10_000 { labelled = m <= 2 }
+			distance := abs(x - selected.x)
+			if !labelled || distance < 38 { continue }
+			label := fmt.tprintf("%.0fk", f / 1000) if f >= 1000 else fmt.tprintf("%.0f", f)
+			text({x - 20, bottom + 11, 40, 20}, label, fade(theme.muted, 0.6 if distance < 56 else 1), .Small, .Center)
+		}
+	}
+	for x := plot.x; x < plot.x + plot.width; x += 5 { rl.DrawRectangleRec({x, bottom, 1.4, 1.4}, theme.border) }
+
+	step := app.graph.range_db / 4
+	for i in -4 ..= 4 {
+		db := f64(i) * step
+		y := graph_y(plot, db)
+		rl.DrawRectangleRec({plot.x - 5, y, plot.width + 5, 1.5 if i == 0 else 1}, theme.zero if i == 0 else theme.grid)
+		if app.selected >= 0 && abs(y - selected.y) < 14 { continue }
+		label := "0" if i == 0 else fmt.tprintf("%s%v", "+" if db > 0 else "−", abs(db))
+		text({plot.x - 46, y - 10, 37, 20}, label, theme.muted, .Small, .Right)
+	}
+}
+
+// Ties the selected node to both axes, with its exact values there.
+@(private="file")
+draw_crosshair :: proc(plot: rl.Rectangle) {
+	if app.selected < 0 { return }
+	b := app.eq.bands[app.selected]
+	p := node_pos(plot, b)
+	color := band_color(b)
+	bottom := plot.y + plot.height
+	dotted({p.x, plot.y}, {p.x, bottom}, fade(color, 0.7))
+	dotted({plot.x, p.y}, {p.x, p.y}, fade(color, 0.7))
+	rl.DrawTriangle({p.x, bottom}, {p.x - 3.5, bottom + 5}, {p.x + 3.5, bottom + 5}, color)
+	rl.DrawTriangle({plot.x, p.y}, {plot.x - 5, p.y - 3.5}, {plot.x - 5, p.y + 3.5}, color)
+	text({clamp(p.x - 40, 0, plot.x + plot.width - 60), bottom + 11, 80, 20}, format_number(b.freq, .Hertz), color, .Label, .Center)
+	gain := format_number(b.gain, .Decibels)
+	text({plot.x - 46, p.y - 10, 37, 20}, gain[:len(gain) - len(" dB")], color, .Label, .Right)
+}
+
+// Fills one column between a curve segment and `base`, fading towards the base.
+fill_between :: proc(a, b: rl.Vector2, base: f32, color: rl.Color, near, far: f32) {
+	y := (a.y + b.y) / 2
+	curve, zero := fade(color, near), fade(color, far)
+	if y < base {
+		rl.DrawRectangleGradientEx({a.x, y, b.x - a.x, base - y}, curve, zero, zero, curve)
+	} else {
+		rl.DrawRectangleGradientEx({a.x, base, b.x - a.x, y - base}, zero, curve, curve, zero)
+	}
+}
+
+@(private="file")
+draw_curves :: proc(plot: rl.Rectangle) {
+	MAX_POINTS :: 1024
+	count := clamp(int(plot.width / 2), 2, MAX_POINTS)
+	fs := display_rate()
+
+	at :: proc(plot: rl.Rectangle, i, count: int) -> (x: f32, freq: f64) {
+		x = plot.x + plot.width * f32(i) / f32(count - 1)
+		return x, graph_freq(plot, x)
+	}
+	points: [MAX_POINTS]rl.Vector2
+	measured := [2]dsp.Curve{app.measurement, app.right if app.right != nil else app.measurement}
+
+	// Each band's own effect; the selected one is always shown.
+	zero := graph_y(plot, 0)
+	for b, bi in app.eq.bands[:app.eq.count] {
+		selected := bi == app.selected
+		if !selected && (!app.graph.all_curves || !b.enabled) { continue }
+		c := dsp.coeffs_make(b, fs)
+		color := band_color(b) if b.enabled else theme.faint
+		for i in 0 ..< count {
+			x, f := at(plot, i, count)
+			points[i] = {x, graph_y(plot, dsp.coeffs_response_db(c, f, fs))}
+			if i > 0 { fill_between(points[i - 1], points[i], zero, color, 0.26 if selected else 0.2, 0.04) }
+		}
+		rl.DrawSplineLinear(raw_data(points[:]), i32(count), 1.3, fade(color, 0.75 if selected else 0.45))
+	}
+
+	rl.DrawRectangleRec({plot.x, zero, plot.width, 1.5}, theme.zero)
+
+	// Target: dashed line
+	if app.target != nil {
+		previous: rl.Vector2
+		for i in 0 ..< count {
+			x, f := at(plot, i, count)
+			p := rl.Vector2{x, graph_y(plot, dsp.curve_at(app.target, f))}
+			if i > 0 && (i / 4) % 2 == 0 { rl.DrawLineEx(previous, p, 1.5, theme.muted) }
+			previous = p
+		}
+	}
+
+	// Measurement curve
+	for curve, side in measured {
+		if curve == nil || (side == 1 && app.right == nil) { continue }
+		for i in 0 ..< count {
+			x, f := at(plot, i, count)
+			points[i] = {x, graph_y(plot, dsp.curve_at(curve, f))}
+		}
+		rl.DrawSplineLinear(raw_data(points[:]), i32(count), 1.4, fade(theme.original, 1 if side == 0 else 0.5))
+	}
+
+	// Convolution and impulse peaks
+	convolving := dsp.impulse_loaded(&app.impulse)
+	stereo := app.program.stages[0] != app.program.stages[1] || app.right != nil
+	if convolving {
+		mono := raw_data(app.impulse.samples[0]) == raw_data(app.impulse.samples[1])
+		stereo ||= !mono
+		for side := 0 if mono else 1; side >= 0; side -= 1 {
+			for i in 0 ..< count {
+				x, f := at(plot, i, count)
+				points[i] = {x, graph_y(plot, dsp.curve_at(app.impulse.curves[side], f))}
+			}
+			rl.DrawSplineLinear(raw_data(points[:]), i32(count), 1.4, fade(theme.tone, 0.8 if side == 0 else 0.45))
+		}
+	}
+
+	// Main response, or A/B comparison when enabled
+	c := &app.compare
+	if c.enabled {
+		// Reference (B) shown as dashed when adjusting match offset, solid otherwise
+		dashed := ui.active == Id{"offset", 0}
+		for i in 0 ..< count {
+			x, f := at(plot, i, count)
+			db := dsp.program_response_db(&c.program, 0, f, fs) + (c.offset if c.match else 0)
+			points[i] = {x, graph_y(plot, db)}
+		}
+		color := fade(theme.muted, 0.9)
+		if dashed {
+			// Dashed draw
+			for i in 1 ..< count {
+				if (i / 5) % 2 == 0 { rl.DrawLineEx(points[i - 1], points[i], 2, color) }
+			}
+		} else {
+			rl.DrawSplineLinear(raw_data(points[:]), i32(count), 2, color)
+		}
+	}
+	// What EQ and convolution do, shared by every headphone on the graph.
+	effect: [2][MAX_POINTS]f64
+	for side in 0 ..< (2 if stereo else 1) {
+		for i in 0 ..< count {
+			_, f := at(plot, i, count)
+			effect[side][i] = dsp.program_response_db(&app.program, side, f, fs)
+			if convolving { effect[side][i] += dsp.curve_at(app.impulse.curves[side], f) }
+		}
+	}
+	shown := 1 if stereo && app.channel == .Right else 0
+	for o, n in app.overlays {
+		for i in 0 ..< count {
+			x, f := at(plot, i, count)
+			points[i] = {x, graph_y(plot, dsp.curve_at(o.curve, f) + effect[shown][i])}
+		}
+		rl.DrawSplineLinear(raw_data(points[:]), i32(count), 1.8, overlay_color(n))
+	}
+	for side := 1 if stereo else 0; side >= 0; side -= 1 {
+		for i in 0 ..< count {
+			x, f := at(plot, i, count)
+			db := effect[side][i]
+			if measured[side] != nil { db += dsp.curve_at(measured[side], f) }
+			points[i] = {x, graph_y(plot, db)}
+		}
+		color := theme.result if side == 0 else fade(theme.result, 0.5)
+		if app.bypass { color = theme.faint }
+		rl.DrawSplineLinear(raw_data(points[:]), i32(count), 2.4, color)
+	}
+
+	// Inspect band highlight
+	if inspecting() {
+		b := app.eq.bands[app.selected]
+		// Approximate -6 dB bandwidth: Δf ≈ f / Q
+		lo := graph_x(plot, max(b.freq / math.pow(2, 0.5 / max(b.q, 0.1)), dsp.FREQ_MIN))
+		hi := graph_x(plot, min(b.freq * math.pow(2, 0.5 / max(b.q, 0.1)), dsp.FREQ_MAX))
+		rl.DrawRectangleRec({lo, plot.y, hi - lo, plot.height}, fade(band_color(b), 0.08))
+	}
+
+	// Tone and Q-calc marks
+	marked := app.marks[0] > 0 && app.marks[1] > 0
+	if marked {
+		x0, x1 := graph_x(plot, min(app.marks[0], app.marks[1])), graph_x(plot, max(app.marks[0], app.marks[1]))
+		rl.DrawRectangleRec({x0, plot.y, x1 - x0, plot.height}, fade(theme.tone, 0.1))
+	}
+	for mark in app.marks {
+		if mark > 0 {
+			x := graph_x(plot, mark)
+			rl.DrawLineEx({x, plot.y}, {x, plot.y + plot.height}, 1, fade(theme.tone, 0.5))
+		}
+	}
+	if app.tone.on {
+		x := graph_x(plot, app.tone.freq)
+		rl.DrawLineEx({x, plot.y}, {x, plot.y + plot.height}, 1.5, fade(theme.tone, 0.8))
+	}
+}
+
+// Counts down from the last band colour, away from the first bands' colours.
+@(private="file")
+overlay_color :: proc(index: int) -> rl.Color {
+	return theme.bands[len(theme.bands) - 1 - index]
+}
+
+// Names the headphones once there is more than one to tell apart.
+@(private="file")
+draw_legend :: proc(plot: rl.Rectangle) {
+	if len(app.overlays) == 0 { return }
+	WIDTH :: 220
+	r := rl.Rectangle{plot.x + plot.width - WIDTH - 10, plot.y + 8, WIDTH, 18}
+	entry :: proc(r: ^rl.Rectangle, name: string, color: rl.Color) {
+		rl.DrawRectangleRec({r.x, r.y + 8, 16, 2}, color)
+		text_fitted({r.x + 24, r.y, r.width - 24, r.height}, name, theme.text, .Small)
+		r.y += 20
+	}
+	if app.measurement != nil { entry(&r, app.measurement_name, theme.result) }
+	for o, i in app.overlays { entry(&r, o.name, overlay_color(i)) }
+}
+
+@(private="file")
+draw_selection_overlay :: proc(plot: rl.Rectangle) {
+	if !app.graph.selecting { return }
+	a, b := app.graph.sel_start, app.graph.sel_now
+	r := rl.Rectangle{min(a.x, b.x), min(a.y, b.y), abs(a.x - b.x), abs(a.y - b.y)}
+	rl.DrawRectangleRec(r, fade(theme.accent, 0.1))
+	rl.DrawRectangleLinesEx(r, 1, fade(theme.accent, 0.7))
+}
+
+@(private="file")
+node_pos :: proc(plot: rl.Rectangle, b: dsp.Band) -> rl.Vector2 {
+	return {graph_x(plot, b.freq), clamp(graph_y(plot, b.gain), plot.y, plot.y + plot.height)}
+}
+
+@(private="file")
+node_at :: proc(plot: rl.Rectangle, pos: rl.Vector2) -> int {
+	best, best_distance := -1, f32(SELECTED_RADIUS + 3)
+	for b, i in app.eq.bands[:app.eq.count] {
+		d := rl.Vector2Distance(node_pos(plot, b), pos)
+		if d < best_distance { best, best_distance = i, d }
+	}
+	return best
+}
+
+@(private="file")
+q_arrow_at :: proc(plot: rl.Rectangle, pos: rl.Vector2) -> (index: int, side: int) {
+	if app.selected < 0 { return -1, 0 }
+	b := app.eq.bands[app.selected]
+	p := node_pos(plot, b)
+	for s in 0 ..< 2 {
+		centre := rl.Vector2{p.x + (f32(Q_ARROW_OFFSET) if s == 1 else -f32(Q_ARROW_OFFSET)), p.y}
+		if rl.Vector2Distance(pos, centre) < 10 { return app.selected, s }
+	}
+	return -1, 0
+}
+
+@(private="file")
+draw_nodes :: proc(plot: rl.Rectangle) {
+	draw :: proc(plot: rl.Rectangle, i: int) {
+		b := app.eq.bands[i]
+		p := node_pos(plot, b)
+		color := band_color(b) if b.enabled else theme.faint
+		if i == app.selected {
+			rl.DrawCircleV(p, SELECTED_RADIUS + 5, fade(color, 0.28))
+			rl.DrawRing(p, SELECTED_RADIUS + 4, SELECTED_RADIUS + 5, 0, 360, 48, fade(color, 0.8))
+			rl.DrawCircleV(p, SELECTED_RADIUS + 1.5, theme.bg)
+			rl.DrawCircleV(p, SELECTED_RADIUS, color)
+		} else {
+			if app.multi[i] { rl.DrawCircleV(p, NODE_RADIUS + 4, fade(color, 0.35)) }
+			rl.DrawCircleV(p, NODE_RADIUS, color)
+			rl.DrawCircleV(p, NODE_RADIUS - 1.6, theme.bg)
+		}
+		text({p.x - 15, p.y - 10, 30, 20}, fmt.tprint(i + 1), theme.bg if i == app.selected else color, .Label, .Center)
+	}
+	for i in 0 ..< app.eq.count { if i != app.selected { draw(plot, i) } }
+	if app.selected >= 0 { draw(plot, app.selected) }
+}
+
+@(private="file")
+draw_q_arrows :: proc(plot: rl.Rectangle) {
+	if app.selected < 0 { return }
+	b := app.eq.bands[app.selected]
+	p := node_pos(plot, b)
+	color := band_color(b)
+	for side in 0 ..< 2 {
+		off := f32(Q_ARROW_OFFSET) if side == 1 else -f32(Q_ARROW_OFFSET)
+		c := rl.Vector2{p.x + off, p.y}
+		h := hovered({c.x - 8, c.y - 8, 16, 16}) || (app.graph.q_dragging && ui.active == Id{"q-arrow", side})
+		if h { ui.cursor = .POINTING_HAND }
+		// Chevron pointing outward
+		dir := f32(1) if side == 1 else f32(-1)
+		rl.DrawLineEx({c.x, c.y - 5}, {c.x + dir * 6, c.y}, 2, color if h else fade(color, 0.6))
+		rl.DrawLineEx({c.x + dir * 6, c.y}, {c.x, c.y + 5}, 2, color if h else fade(color, 0.6))
+	}
+}
+
+@(private="file")
+graph_input :: proc(plot, card: rl.Rectangle) {
+	g := &app.graph
+	id := Id{"graph", 0}
+	mouse := rl.GetMousePosition()
+
+	// Continue an active gesture
+	if ui.active == id {
+		if g.selecting {
+			g.sel_now = mouse
+			if rl.IsMouseButtonReleased(.LEFT) {
+				commit_selection(plot)
+				g.selecting = false
+			}
+			return
+		}
+		if g.q_dragging && app.selected >= 0 {
+			b := &app.eq.bands[app.selected]
+			dx := mouse.x - g.q_press_x
+			// Larger |dx| means wider band, so smaller Q
+			factor := math.exp(f64(-dx) * 0.015)
+			b.q = clamp(g.q_press_q * factor, dsp.Q_MIN, dsp.Q_MAX)
+			ui.cursor = .RESIZE_EW
+			return
+		}
+		if g.dragging && app.selected >= 0 {
+			delta := mouse + g.drag_offset - node_pos(plot, app.eq.bands[app.selected])
+			any_multi := false
+			for i in 0 ..< app.eq.count { if app.multi[i] && i != app.selected { any_multi = true; break } }
+			if any_multi {
+				scale_f := graph_freq(plot, mouse.x + g.drag_offset.x) / app.eq.bands[app.selected].freq
+				delta_db := graph_db(plot, mouse.y + g.drag_offset.y) - app.eq.bands[app.selected].gain
+				for i in 0 ..< app.eq.count {
+					if !app.multi[i] { continue }
+					b := &app.eq.bands[i]
+					b.freq = clamp(b.freq * scale_f, dsp.FREQ_MIN, dsp.FREQ_MAX)
+					b.gain = clamp(b.gain + delta_db, -dsp.GAIN_MAX, dsp.GAIN_MAX)
+				}
+			} else {
+				b := &app.eq.bands[app.selected]
+				b.freq = graph_freq(plot, mouse.x + g.drag_offset.x)
+				b.gain = graph_db(plot, mouse.y + g.drag_offset.y)
+				b^ = dsp.band_clamped(b^)
+			}
+			_ = delta
+			ui.cursor = .RESIZE_ALL
+		}
+		return
+	}
+	g.dragging = false
+	g.q_dragging = false
+	g.selecting = false
+	if !hovered({plot.x - 8, plot.y - 8, plot.width + 16, plot.height + 16}) || hovered(card) { return }
+
+	node := node_at(plot, mouse)
+	q_index, q_side := q_arrow_at(plot, mouse)
+	if node >= 0 || q_index >= 0 { ui.cursor = .POINTING_HAND }
+
+	if wheel := rl.GetMouseWheelMove(); wheel != 0 {
+		target := node if node >= 0 else app.selected
+		if target >= 0 {
+			b := &app.eq.bands[target]
+			b.q = clamp(b.q * math.pow(1.1, f64(wheel)), dsp.Q_MIN, dsp.Q_MAX)
+			select_band(target)
+		}
+	}
+	if rl.IsMouseButtonPressed(.RIGHT) && node >= 0 {
+		remove_band(node)
+		return
+	}
+	if !rl.IsMouseButtonPressed(.LEFT) { return }
+
+	now := rl.GetTime()
+	double := now - g.last_press < 0.35 && rl.Vector2Distance(mouse, g.last_pos) < 6
+	g.last_press = 0 if double else now
+	g.last_pos = mouse
+	ui.active = id
+
+	if q_index >= 0 {
+		g.q_dragging = true
+		g.q_press_x = mouse.x
+		g.q_press_q = app.eq.bands[q_index].q
+		select_band(q_index)
+		_ = q_side
+		return
+	}
+	switch {
+	case double && node >= 0:
+		app.eq.bands[node].enabled = !app.eq.bands[node].enabled
+		g.dragging = false
+	case double:
+		add_band(graph_freq(plot, mouse.x), graph_db(plot, mouse.y))
+		g.dragging = app.selected >= 0
+		g.drag_offset = 0
+	case node >= 0:
+		if !app.multi[node] { select_band(node) } else { app.selected = node }
+		g.dragging = true
+		g.drag_offset = node_pos(plot, app.eq.bands[node]) - mouse
+	case:
+		g.selecting = true
+		g.sel_start = mouse
+		g.sel_now = mouse
+	}
+}
+
+@(private="file")
+commit_selection :: proc(plot: rl.Rectangle) {
+	g := &app.graph
+	a, b := g.sel_start, g.sel_now
+	if rl.Vector2Distance(a, b) < 4 {
+		select_band(-1)
+		return
+	}
+	r := rl.Rectangle{min(a.x, b.x), min(a.y, b.y), abs(a.x - b.x), abs(a.y - b.y)}
+	for &m in app.multi { m = false }
+	first := -1
+	for band, i in app.eq.bands[:app.eq.count] {
+		p := node_pos(plot, band)
+		if rl.CheckCollisionPointRec(p, r) {
+			app.multi[i] = true
+			if first < 0 { first = i }
+		}
+	}
+	app.selected = first
+}

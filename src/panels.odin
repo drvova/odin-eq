@@ -1,0 +1,936 @@
+package main
+
+import "core:fmt"
+import "core:math"
+import "core:slice"
+import win "core:sys/windows"
+import rl "vendor:raylib"
+
+import "audio"
+import "dsp"
+
+BAND_ROW :: 37
+
+@(private="file", rodata)
+CHANNEL_NAMES := [dsp.Channel]string{.Both = "L+R", .Left = "L", .Right = "R", .Mid = "M", .Side = "S"}
+
+// ---- Top bar ----
+
+top_bar :: proc(r: rl.Rectangle) {
+	rl.DrawRectangleRec(r, theme.bar)
+	rl.DrawRectangleRec({r.x, r.y + r.height - 1, r.width, 1}, theme.line)
+	mid := r.y + r.height / 2
+	y, h := mid - 17, f32(34)
+
+	draw_logo({r.x + 20, mid - 11, 36, 22})
+	text({r.x + 64, y, 50, h}, "Odin", theme.text, .Logo)
+	text({r.x + 65 + text_width("Odin", .Logo), y, 40, h}, "EQ", theme.accent, .Logo)
+	x := r.x + 155
+	divider :: proc(x: ^f32, mid: f32) { rule(x^, mid - 11, mid + 11); x^ += 10 }
+
+	// The device and preset menus share whatever the fixed controls leave.
+	FIXED :: 155 + 3 * 21 + 2 * 24 + 50 + 34 + 76 + 148 + 34 + 270
+	field := clamp((r.width - FIXED) / 3, 118, 230)
+
+	names := make([]string, len(app.engine.devices), context.temp_allocator)
+	for d, i in app.engine.devices { names[i] = d.name }
+	divider(&x, mid)
+	device :: proc(id: Id, x: ^f32, y, w, h: f32, glyph: Icon, slot: ^string, empty: string, names: []string, tip: string) {
+		icon({x^ + 10, y + h / 2}, glyph, theme.muted)
+		r := rl.Rectangle{x^ + 22, y, w, h}
+		if hovered(r) { tooltip(tip) }
+		choice, opened := dropdown(id, r, slot^ if slot^ != "" else empty, names, color = theme.text if slot^ != "" else theme.muted)
+		if choice >= 0 && choice < len(names) { choose_device(slot, names[choice]) }
+		if opened { app.refresh_devices = true }
+		x^ += w + 24
+	}
+	device({"source", 0}, &x, y, field, h, .Capture, &app.source, "Capture from", names, "Capture: an output device you do not listen to")
+	icon({x + 1, mid}, .Arrow_Right, theme.faint, 14)
+	x += 10
+	device({"output", 0}, &x, y, field, h, .Speaker, &app.output, "Play to", names, "Play to: your headphones or DAC")
+	x += 2
+
+	divider(&x, mid)
+	draw_response_thumbnail({x, mid - 9, 46, 18})
+	x += 50
+	@(static, rodata) preset_items := []string{"Open preset…", "Save preset as…", "Save as WAV…", "Start over"}
+	choice, _ := dropdown({"preset", 0}, {x, y, field, h}, app.preset_name if app.preset_name != "" else "No preset", preset_items)
+	switch choice {
+	case 0: open_preset()
+	case 1: save_preset()
+	case 2: save_precise_wav()
+	case 3: reset_eq()
+	}
+	x += field
+	if icon_button({"save", 0}, {x, mid - 14, 28, 28}, .Save, "Save preset (Ctrl+S)", theme.accent) { save_preset() }
+	x += 36
+
+	divider(&x, mid)
+	auto := rl.Rectangle{x, y, 68, h}
+	ready := app.measurement != nil
+	if hovered(auto) { tooltip("Fit filters to the target" if ready else "Load a measurement first") }
+	if clicked({"auto-eq", 0}, auto) {
+		if ready { app.dialog = .Auto_EQ } else { note("Auto-EQ needs a measurement. Load one first.") }
+	}
+	text(auto, "Auto-EQ", theme.accent if ready else theme.muted, .Body, .Center)
+	x += 76
+
+	divider(&x, mid)
+	@(static, rodata) imports := []string{"Measurement…", "Left and right measurements…", "Headphone to compare…", "Target…", "Convolution…"}
+	load := rl.Rectangle{x, y, 142, h}
+	picked, _, hot := menu({"import", 0}, load, imports)
+	if hot { rounded(load, fade(theme.muted, 0.1)) }
+	icon({x + 13, mid}, .File_Up, theme.muted)
+	text({x + 27, y, 90, h}, "Measurement")
+	icon({x + 131, mid}, .Chevron_Down, theme.muted, 14)
+	switch picked {
+	case 0: open_measurement()
+	case 1: app.dialog = .Stereo_Import
+	case 2: open_overlay()
+	case 3: open_target()
+	case 4: open_impulse()
+	}
+	x += 146
+	if icon_button({"refresh", 0}, {x, mid - 14, 28, 28}, .Refresh, "Refresh devices") { app.refresh_devices = true }
+
+	// Right side: app controls, then window controls.
+	x = r.x + r.width
+	for glyph, i in ([3]Icon{.Close, .Copy if window_maximized() else .Square, .Minus}) {
+		x -= 38
+		if icon_button({"window", i}, {x, mid - 15, 32, 30}, glyph, size = 17 if i == 0 else 14) {
+			switch i {
+			case 0: window_close()
+			case 1: window_toggle_maximized()
+			case 2: window_minimize()
+			}
+		}
+	}
+	x -= 9
+	rule(x, mid - 11, mid + 11)
+	x -= 36
+	if icon_button({"settings", 0}, {x, mid - 14, 28, 28}, .Settings, "Settings") { app.dialog = .Settings }
+	x -= 34
+	running := audio_wanted()
+	if icon_button({"power", 0}, {x, mid - 14, 28, 28}, .Power, "Stop" if running else "Start", theme.warn if app.block.active else (theme.good if running else theme.muted)) {
+		if running { stop_audio() } else { start_audio() }
+	}
+	x -= 34
+	if icon_button({"theme", 0}, {x, mid - 14, 28, 28}, .Sun if app.light else .Moon, "Switch theme (L)") { cycle_theme() }
+
+	window_drag_area(r)
+}
+
+@(private="file")
+draw_logo :: proc(r: rl.Rectangle) {
+	points: [25]rl.Vector2
+	for &p, i in points {
+		t := f32(i) / (len(points) - 1)
+		level := 0.95 * math.exp(-math.pow((t - 0.68) * 7, 2)) - 0.75 * math.exp(-math.pow((t - 0.3) * 5.5, 2))
+		p = {r.x + t * r.width, r.y + r.height * (0.5 - level * 0.5)}
+		if i > 0 { fill_between(points[i - 1], p, r.y + r.height * 0.5, theme.accent_fill, 0.45, 0.45) }
+	}
+	rl.DrawSplineLinear(raw_data(points[:]), len(points), 2.2, theme.accent_fill)
+}
+
+@(private="file")
+draw_response_thumbnail :: proc(r: rl.Rectangle) {
+	points: [24]rl.Vector2
+	for &p, i in points {
+		t := f64(i) / (len(points) - 1)
+		db := dsp.program_response_db(&app.program, 0, dsp.FREQ_MIN * math.pow(dsp.FREQ_MAX / dsp.FREQ_MIN, t), display_rate())
+		p = {r.x + f32(t) * r.width, r.y + r.height * f32(0.5 - clamp(db / 24, -0.5, 0.5))}
+		if i > 0 { fill_between(points[i - 1], p, r.y + r.height / 2, theme.accent, 0.3, 0.05) }
+	}
+	rl.DrawSplineLinear(raw_data(points[:]), len(points), 1.4, theme.accent)
+}
+
+unload_target :: proc() {
+	delete(app.target)
+	app.target = nil
+	set_string(&app.target_name, "")
+}
+
+// ---- Graph toolbar ----
+
+graph_header :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
+	mid := r.y + 27
+	y, h := mid - 15, f32(30)
+
+	// Editing channel, in two groups: physical sides, then the mid/side pair.
+	channel_group :: proc(r: rl.Rectangle, index: int, channels: []dsp.Channel, labels: []string) {
+		selected := -1
+		for c, i in channels { if c == app.channel { selected = i } }
+		if segmented({"editor-ch", index}, r, &selected, labels) { app.channel = channels[selected] }
+	}
+	x := r.x + 21
+	channel_group({x, y, 130, h}, 0, {.Left, .Both, .Right}, {"L", "Linked", "R"})
+	rl.DrawRectangleRec({x + 133, mid, 9, 1}, theme.border)
+	channel_group({x + 145, y, 102, h}, 1, {.Mid, .Side}, {"Mid", "Side"})
+	x += 262
+	if icon_button({"undo", 0}, {x, mid - 14, 28, 28}, .Undo, "Undo (Ctrl+Z)", enabled = app.cursor > 0) { undo() }
+	x += 35
+	if icon_button({"redo", 0}, {x, mid - 14, 28, 28}, .Redo, "Redo (Ctrl+Y)", enabled = app.cursor + 1 < len(app.history)) { redo() }
+	x += 35
+	marked := 0
+	for i in 0 ..< app.eq.count { if app.multi[i] { marked += 1 } }
+	tip := fmt.tprintf("Delete %d selected (Del)", marked) if marked > 1 else "Delete band (Del)"
+	if icon_button({"group-delete", 0}, {x, mid - 14, 28, 28}, .Trash, tip, enabled = marked > 0) { delete_selection() }
+	x += 40
+
+	// View controls, right-aligned with the plot.
+	right := plot.x + plot.width + 8
+	if icon_button({"list", 0}, {right - 28, mid - 14, 28, 28}, .List, "Show or hide the band list", theme.muted if app.list_hidden else theme.accent) {
+		app.list_hidden = !app.list_hidden
+	}
+	right -= 40
+	rule(right, mid - 9, mid + 9)
+	right -= 92
+	@(static, rodata) ranges := []f64{6, 12, 20, 24}
+	labels := make([]string, len(ranges), context.temp_allocator)
+	for v, i in ranges { labels[i] = fmt.tprintf("±%.0f dB", v) }
+	if choice, _ := dropdown({"range", 0}, {right, y, 84, h}, fmt.tprintf("±%.0f dB", app.graph.range_db), labels, color = theme.muted); choice >= 0 {
+		app.graph.range_db = ranges[choice]
+	}
+	right -= 34
+	if icon_button({"all-curves", 0}, {right, mid - 14, 28, 28}, .Curves, "Show each band's curve", theme.accent if app.graph.all_curves else theme.muted) {
+		app.graph.all_curves = !app.graph.all_curves
+	}
+
+	// Target, centred in the space between.
+	loaded := app.target != nil
+	label := (app.target_name if app.target_name != "" else "Target") if loaded else "Choose target"
+	w := min(text_width(label) + 56, right - x - 16)
+	t := rl.Rectangle{(x + right - w) / 2, y, w, h}
+	hot := hovered(t)
+	if hot { rounded(t, fade(theme.muted, 0.1)) }
+	icon({t.x + 14, mid}, .Eye if loaded else .Eye_Off, theme.muted)
+	text_fitted({t.x + 30, y, w - 54, h}, label, theme.text if loaded || hot else theme.muted)
+	if loaded {
+		if icon_button({"target-clear", 0}, {t.x + w - 24, mid - 11, 22, 22}, .Close, "Remove target", size = 14) { unload_target() }
+	} else {
+		icon({t.x + w - 13, mid}, .Chevron_Down, theme.muted, 14)
+	}
+	if clicked({"target", 0}, t) && app.target == nil && !loaded { open_target() }
+
+	legend({r.x + 21, r.y + 51, r.width, 26}, plot)
+}
+
+@(private="file")
+legend :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
+	mid := r.y + r.height / 2
+	readout_left := draw_readout(r, plot)
+	x := r.x
+	entry :: proc(x: ^f32, r: rl.Rectangle, label: string, color: rl.Color) {
+		mid := r.y + r.height / 2
+		rl.DrawRectangleRec({x^, mid - 1, 18, 2}, color)
+		text({x^ + 25, r.y, 120, r.height}, label, color)
+		x^ += text_width(label) + 43
+	}
+	if app.measurement != nil {
+		icon({x + 10, mid}, .Eye, theme.accent)
+		name := app.measurement_name if app.measurement_name != "" else "Measurement"
+		w := min(text_width(name), 176)
+		text_fitted({x + 25, r.y, w + 1, r.height}, name, theme.accent)
+		x += w + 32
+		if icon_button({"measurement-clear", 0}, {x, mid - 11, 22, 22}, .Close, "Remove measurement", size = 14) { unload_measurement() }
+		x += 31
+		rule(x, r.y, r.y + r.height)
+		x += 16
+		entry(&x, r, "Original L, R" if app.right != nil else "Original", theme.original)
+	}
+	if len(app.overlays) > 0 {
+		label := fmt.tprintf("Compared: %d", len(app.overlays))
+		items := make([dynamic]string, context.temp_allocator)
+		append(&items, "Add a headphone…")
+		for o in app.overlays { append(&items, fmt.tprintf("Remove %s", o.name)) }
+		w := text_width(label) + 36
+		if choice, _ := dropdown({"overlays", 0}, {x - 8, r.y, w, r.height}, label, items[:]); choice == 0 {
+			open_overlay()
+		} else if choice > 0 && choice <= len(app.overlays) {
+			remove_overlay(choice - 1)
+		}
+		x += w + 8
+	}
+	if dsp.impulse_loaded(&app.impulse) { entry(&x, r, "Precise filter" if app.precise else "Convolution", theme.tone) }
+	if app.compare.enabled { entry(&x, r, "Reference", theme.muted) }
+	if x == r.x && app.eq.count == 0 {
+		text_fitted({x, r.y, readout_left - x - 16, r.height}, "Double-click the graph to add a band, or drop a preset, measurement or .wav here", theme.faint, .Small)
+	}
+}
+
+// The level under the pointer, or else at the selected band, before and after EQ.
+@(private="file")
+draw_readout :: proc(r: rl.Rectangle, plot: rl.Rectangle) -> (left: f32) {
+	right := plot.x + plot.width
+	left = right
+	mouse := rl.GetMousePosition()
+	freq: f64
+	switch {
+	case !ui.blocked && !ui.menu_open && rl.CheckCollisionPointRec(mouse, plot): freq = graph_freq(plot, mouse.x)
+	case app.selected >= 0: freq = app.eq.bands[app.selected].freq
+	case: return
+	}
+	side := 1 if app.channel == .Right else 0
+	curve := app.right if side == 1 && app.right != nil else app.measurement
+	before := dsp.curve_at(curve, freq) if curve != nil else 0
+	after := before + dsp.program_response_db(&app.program, side, freq, display_rate())
+	if dsp.impulse_loaded(&app.impulse) { after += dsp.curve_at(app.impulse.curves[side], freq) }
+	x := right - 62
+	text({x, r.y, 62, r.height}, format_number(after, .Decibels), theme.accent, .Body, .Right)
+	x -= 18
+	if app.measurement != nil {
+		icon({x + 6, r.y + r.height / 2}, .Arrow_Right, theme.muted, 14)
+		x -= 44
+		shown := format_number(before, .Decibels)
+		text({x, r.y, 40, r.height}, shown[:len(shown) - len(" dB")], theme.original, .Body, .Right)
+		x -= 4
+	}
+	rule(x + 4, r.y + 6, r.y + r.height - 6)
+	x -= 76
+	text({x, r.y, 68, r.height}, format_number(freq, .Hertz), theme.text, .Body, .Right)
+	return x
+}
+
+// ---- Band list ----
+
+band_list :: proc(r: rl.Rectangle) {
+	rl.DrawRectangleRec(r, theme.side)
+	rl.DrawRectangleRec({r.x, r.y, 1, r.height}, theme.line)
+	text({r.x + 18, r.y + 12, 60, 30}, "Bands", theme.text, .Title)
+	text({r.x + 26 + text_width("Bands", .Title), r.y + 13, 40, 30}, fmt.tprint(app.eq.count), theme.muted)
+	add := rl.Rectangle{r.x + r.width - 88, r.y + 12, 72, 30}
+	if hovered(add) { rounded(add, fade(theme.muted, 0.12)) }
+	icon({add.x + 15, add.y + 15}, .Plus, theme.accent, 14)
+	text({add.x + 30, add.y, 40, 30}, "Add")
+	if clicked({"add", 0}, add) { add_band(1000, 0) }
+
+	for column in ([4]struct { x: f32, label: string }{{53, "CH"}, {130, "Hz"}, {194, "dB"}, {248, "Q"}}) {
+		text({r.x + column.x - 20, r.y + 52, 40, 20}, column.label, theme.muted, .Small, .Center)
+	}
+
+	list := rl.Rectangle{r.x + 1, r.y + 77, r.width - 1, r.height - 77}
+	if app.eq.count == 0 {
+		text({list.x + 17, list.y + 8, list.width, 22}, "No bands yet", theme.muted)
+		text({list.x + 17, list.y + 30, list.width, 20}, "Double-click the graph, or press Add.", theme.faint, .Small)
+		return
+	}
+
+	overflow := max(0, f32(app.eq.count) * BAND_ROW - list.height)
+	if hovered(list) { app.list_scroll -= rl.GetMouseWheelMove() * BAND_ROW }
+	app.list_scroll = clamp(app.list_scroll, 0, overflow)
+
+	rl.BeginScissorMode(i32(list.x), i32(list.y), i32(list.width), i32(list.height))
+	remove := -1
+	blocked := ui.blocked
+	ui.blocked ||= !hovered(list) // rows scrolled under the header take no input
+	for i in 0 ..< app.eq.count {
+		row := rl.Rectangle{r.x + 7, list.y + f32(i) * BAND_ROW - app.list_scroll, r.width - 25, BAND_ROW}
+		if row.y + row.height < list.y || row.y > list.y + list.height { continue }
+		if band_row(row, i) { remove = i }
+	}
+	ui.blocked = blocked
+	rl.EndScissorMode()
+	if remove >= 0 { remove_band(remove) }
+}
+
+@(private="file")
+band_row :: proc(r: rl.Rectangle, i: int) -> (remove: bool) {
+	b := &app.eq.bands[i]
+	color := band_color(b^) if b.enabled else theme.faint
+	hot := hovered(r)
+	selected := i == app.selected || app.multi[i]
+	if selected {
+		rounded(r, fade(color, 0.12), 6)
+		outline(r, fade(color, 0.28), 6)
+		rounded({r.x + 1, r.y + 6, 2.5, r.height - 12}, color, 1)
+	} else {
+		if hot { rounded(r, fade(theme.muted, 0.07), 6) }
+		next := i + 1
+		if next < app.eq.count && next != app.selected && !app.multi[next] {
+			rl.DrawRectangleRec({r.x + 8, r.y + r.height - 1, r.width - 14, 1}, fade(theme.line, 0.8))
+		}
+	}
+	if hot && rl.IsMouseButtonPressed(.LEFT) {
+		if rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT) { app.multi[i] = !app.multi[i] } else { select_band(i) }
+	}
+
+	left := r.x - 7
+	y, h := r.y + 4, r.height - 8
+	mid := r.y + r.height / 2
+	text({left + 18, y, 28, h}, fmt.tprintf("%02d", i + 1), color, .Body, .Center)
+
+	channel := rl.Rectangle{left + 43, mid - 11, 21, 22}
+	if hovered(channel) { tooltip("Channel: linked, left, right, mid or side") }
+	if clicked({"band-channel", i}, channel) { b.channel = dsp.Channel((int(b.channel) + 1) % len(dsp.Channel)) }
+	if b.channel == .Both { icon({left + 53, mid}, .Link, theme.muted, 14) } else {
+		text(channel, CHANNEL_NAMES[b.channel], theme.accent, .Body, .Center)
+	}
+
+	type := rl.Rectangle{left + 66, y, 31, h}
+	if hovered(type) { tooltip("Filter type") }
+	if clicked({"band-type", i}, type) { b.type = dsp.Filter_Type((int(b.type) + 1) % len(dsp.Filter_Type)) }
+	rl.DrawRectangleRec({type.x, mid, type.width, 1}, theme.border)
+	draw_filter_shape(type, b.type, 5 if b.gain >= 0 else -5, b.q, color, 1.5)
+
+	if number_field({"band-freq", i}, {left + 96, y, 68, h}, &b.freq, dsp.FREQ_MIN, dsp.FREQ_MAX, .Hertz, boxed = false) { select_band(i) }
+	if number_field({"band-gain", i}, {left + 165, y, 58, h}, &b.gain, -dsp.GAIN_MAX, dsp.GAIN_MAX, .Decibels, boxed = false) { select_band(i) }
+	if number_field({"band-q", i}, {left + 226, y, 44, h}, &b.q, dsp.Q_MIN, dsp.Q_MAX, .Plain, theme.muted, boxed = false) { select_band(i) }
+
+	if icon_button({"band-on", i}, {left + 271, mid - 11, 22, 22}, .Power, "Turn off" if b.enabled else "Turn on", color if selected else (theme.muted if b.enabled else fade(theme.faint, 0.6)), size = 13) {
+		b.enabled = !b.enabled
+	}
+	if hot || selected { remove = icon_button({"band-remove", i}, {left + 291, mid - 11, 20, 22}, .Trash, "Delete", size = 13) }
+	return
+}
+
+// `height` is the signed rise in pixels.
+draw_filter_shape :: proc(r: rl.Rectangle, type: dsp.Filter_Type, height: f32, q: f64, color: rl.Color, thickness: f32) {
+	points: [25]rl.Vector2
+	width := 2.5 + 1.6 * clamp(f32(q), 0.5, 6)
+	for &p, i in points {
+		t := 2 * f32(i) / (len(points) - 1) - 1 // -1 ..= 1
+		level: f32
+		switch type {
+		case .Peak:       level = math.exp(-t * t * width)
+		case .Low_Shelf:  level = -math.tanh(t * 5)
+		case .High_Shelf: level = math.tanh(t * 5)
+		}
+		p = {r.x + r.width * (t + 1) / 2, r.y + r.height / 2 - level * height}
+	}
+	rl.DrawSplineLinear(raw_data(points[:]), len(points), thickness, color)
+}
+
+// ---- Bottom dock ----
+
+DESIGN_WIDTH :: 1400 // the window width at which the dock has no slack
+
+bottom_dock :: proc(r: rl.Rectangle) {
+	rl.DrawRectangleRec(r, theme.dock)
+	rl.DrawRectangleRec({r.x, r.y, r.width, 1}, theme.border)
+	// Slack goes to the gaps and the level sliders; a shortage comes out of the
+	// reference menu first, then the sliders.
+	slack := r.width - DESIGN_WIDTH
+	gap := clamp(slack / 12, 0, 22)
+	shrink := clamp(-slack, 0, 36)
+	slider := 137 + slack - 8 * gap + shrink
+
+	top, row1, row2 := r.y + 12, r.y + 53, r.y + 83
+	x := r.x + gap
+	divider :: proc(x, y, gap: f32) { rule(x, y + 19, y + 100) }
+
+	chain(x, top, row1, row2)
+	x += 193 + gap
+	divider(x, r.y, gap)
+	x += gap
+	shape(x, r.y)
+	x += 330 + gap
+	divider(x, r.y, gap)
+	x += gap
+	compare(x, r.y, 158 - shrink)
+	x += 299 - shrink + gap
+	divider(x, r.y, gap)
+	x += gap
+	levels(x, r.y, slider)
+
+	right := r.x + r.width - gap
+	divider(right - 189, r.y, gap)
+	monitor_buttons(right - 189, r.y)
+}
+
+@(private="file")
+heading :: proc(x, y, w: f32, title: string, color := rl.Color{}, align := Align.Left) {
+	text({x, y + 15, w, 20}, title, color if (color != {}) else theme.muted, .Label, align)
+}
+
+@(private="file")
+chain :: proc(x, top, row1, row2: f32) {
+	heading(x + 15, top - 12, 100, "CHAIN")
+	row :: proc(index: int, x, mid: f32, glyph: Icon, label: string, on: bool) -> (area: rl.Rectangle, power: bool) {
+		icon({x + 24, mid}, glyph, theme.accent if on else theme.muted)
+		area = {x + 38, mid - 13, 116, 26}
+		if hovered(area) { rounded(area, fade(theme.muted, 0.1)) }
+		text_fitted({x + 42, mid - 13, 94, 26}, label)
+		icon({x + 144, mid}, .Chevron_Up, theme.muted, 14)
+		power = icon_button({"chain-power", index}, {x + 154, mid - 11, 22, 22}, .Power, "Turn off" if on else "Turn on", theme.accent if on else theme.muted, size = 14)
+		return
+	}
+
+	// Upsampling: the menu offers the rates that the output device accepts.
+	factors := make([dynamic]int, context.temp_allocator)
+	labels := make([dynamic]string, context.temp_allocator)
+	append(&factors, 1); append(&labels, "Off")
+	for factor := 2; factor <= 16; factor *= 2 {
+		if factor_supported(factor) { append(&factors, factor); append(&labels, factor_label(factor)) }
+	}
+	config := app.output_config
+	upsampling := config.factor > 1
+	area, power := row(0, x, row1, .Waveform, fmt.tprintf("×%d upsampling", config.factor) if upsampling else "Upsampling", upsampling)
+	choice, _, _ := menu({"upsampling", 0}, area, labels[:])
+	if power {
+		switch {
+		case upsampling:        choice = 0
+		case len(factors) == 1: note("This output device accepts no higher sample rate.")
+		case:                   choice = 1
+		}
+	}
+	if choice >= 0 && choice < len(factors) {
+		config.factor = factors[choice]
+		if config.factor > 1 { config.exclusive = true }
+		configure_output(config)
+	}
+
+	loaded := dsp.impulse_loaded(&app.impulse)
+	area, power = row(1, x, row2, .File_In, "Precise filter" if app.precise else "Convolution", loaded)
+	if hovered(area) { tooltip("Made by Auto-EQ; click to load a file instead" if app.precise else app.impulse_path if loaded else "Load an impulse response (.wav)") }
+	if clicked({"convolution", 0}, area) || (power && !loaded) { open_impulse() } else if power { unload_impulse() }
+}
+
+@(private="file")
+shape :: proc(x, y: f32) {
+	mid := y + 59
+	heading(x + 4, y, 100, "CONTRAST", align = .Center)
+	centre := rl.Vector2{x + 54, mid}
+	drag({"contrast-drag", 0}, {centre.x - 34, mid - 20, 68, 40}, &app.eq.contrast, -dsp.CONTRAST_MAX, dsp.CONTRAST_MAX, 0.1)
+	for side in ([2]f32{-1, 1}) {
+		points: [21]rl.Vector2
+		for &p, i in points {
+			t := f32(i) / 10 - 1
+			p = {centre.x + t * 27, centre.y + side * 15 * math.smoothstep(f32(0.15), 1, abs(t))}
+		}
+		rl.DrawSplineLinear(raw_data(points[:]), len(points), 1.4, fade(theme.muted, 0.6))
+	}
+	bend: [21]rl.Vector2
+	for &p, i in bend {
+		t := f32(i) / 10 - 1
+		p = {centre.x + t * 27, centre.y - f32(app.eq.contrast / dsp.CONTRAST_MAX) * 15 * math.smoothstep(f32(0.15), 1, abs(t))}
+	}
+	rl.DrawSplineLinear(raw_data(bend[:]), len(bend), 1.8, theme.accent)
+	rl.DrawCircleV(bend[0], 2, theme.accent)
+	rl.DrawCircleV(bend[len(bend) - 1], 2, theme.accent)
+	number_field({"contrast", 0}, {x + 10, y + 77, 88, 24}, &app.eq.contrast, -dsp.CONTRAST_MAX, dsp.CONTRAST_MAX, .Decibels, boxed = false)
+
+	heading(x + 100, y, 100, "TILT", align = .Center)
+	centre.x = x + 150
+	drag({"tilt-drag", 0}, {centre.x - 34, mid - 20, 68, 40}, &app.eq.tilt, -dsp.TILT_MAX, dsp.TILT_MAX, 0.02)
+	rl.DrawRing(centre, 25.5, 27, -36, 36, 16, fade(theme.muted, 0.6))
+	rl.DrawRing(centre, 25.5, 27, 144, 216, 16, fade(theme.muted, 0.6))
+	for i in -3 ..= 3 { if i != 0 { rl.DrawRectangleRec({centre.x - 3, centre.y + f32(i) * 5, 6, 1}, fade(theme.muted, 0.6)) } }
+	angle := f32(app.eq.tilt / dsp.TILT_MAX) * 0.55
+	arm := rl.Vector2{math.cos(angle), -math.sin(angle)} * 26
+	rl.DrawLineEx(centre - arm, centre + arm, 1.8, theme.accent)
+	rl.DrawCircleV(centre, 3.4, theme.accent)
+	number_field({"tilt", 0}, {x + 100, y + 77, 100, 24}, &app.eq.tilt, -dsp.TILT_MAX, dsp.TILT_MAX, .Octave_Slope, boxed = false)
+
+	heading(x + 208, y, 109, "RANGE", align = .Center)
+	box := rl.Rectangle{x + 208, y + 49, 109, 39}
+	rounded(box, theme.well, 7)
+	@(static, rodata) tips := [dsp.Tilt_Range]string{.Full = "Tilt the full range", .Broad = "Tilt a broad range", .Mid = "Tilt the midrange"}
+	for range, i in dsp.Tilt_Range {
+		cell := rl.Rectangle{box.x + 2 + f32(i) * 35, box.y + 3, 35, 33}
+		on := app.eq.tilt_range == range
+		pressed, hot := segment({"tilt-range", i}, cell, on, theme.accent)
+		if pressed { app.eq.tilt_range = range }
+		if hot { tooltip(tips[range]) }
+		// Outside its span the tilt levels off.
+		reaches := [dsp.Tilt_Range]f32{.Full = 1, .Broad = 0.65, .Mid = 0.35}
+		reach := reaches[range]
+		m := rl.Vector2{cell.x + cell.width / 2, cell.y + cell.height / 2}
+		a, b := rl.Vector2{-12 * reach, 7}, rl.Vector2{12 * reach, -7}
+		line := [4]rl.Vector2{m + {-12.5, 7}, m + a, m + b, m + {12.5, -7}}
+		rl.DrawSplineLinear(raw_data(line[:]), len(line), 1.8, theme.accent if on else theme.muted)
+	}
+}
+
+@(private="file")
+compare :: proc(x, y, menu_width: f32) {
+	c := &app.compare
+	heading(x + 16, y, 80, "COMPARE", theme.accent)
+	if c.enabled && icon_button({"compare-close", 0}, {x + 84, y + 15, 20, 20}, .Close, "Stop comparing (B)", size = 13) { toggle_comparison() }
+
+	r := rl.Rectangle{x + 18, y + 39, 87, 54}
+	hot := hovered(r)
+	if hot { tooltip("Switch between your EQ (A) and the reference (B)") }
+	if clicked({"compare", 0}, r) {
+		c.listen_b = !c.listen_b if c.enabled else true
+		c.enabled = true
+	}
+	rounded(r, theme.accent_fill, 8)
+	if hot { rounded(r, fade(rl.WHITE, 0.1), 8) }
+	for side in ([2]f32{-1, 1}) {
+		points: [25]rl.Vector2
+		for &p, i in points {
+			t := f32(i) / 12 - 1
+			p = {r.x + 43.5 + t * 32, r.y + 15 + side * 6.5 * math.sin(t * math.PI) * (1 - t * t * 0.4)}
+		}
+		// The curve being heard stands out while comparing.
+		heard := !c.enabled || (side > 0) == c.listen_b
+		rl.DrawSplineLinear(raw_data(points[:]), len(points), 1.6, fade(theme.accent_ink, 1 if heard else 0.35))
+	}
+	parts := [3]string{"A", "/", "B"}
+	left := r.x + (r.width - text_width("A/B", .Logo)) / 2
+	for part, i in parts {
+		heard := !c.enabled || i == 1 || (i == 2) == c.listen_b
+		text({left, r.y + 24, 20, 28}, part, fade(theme.accent_ink, 1 if heard else 0.35), .Logo)
+		left += text_width(part, .Logo)
+	}
+
+	menu_x := x + 118
+	@(static, rodata) items := []string{"No EQ", "Current settings"}
+	choice, _ := dropdown({"reference", 0}, {menu_x, y + 39, menu_width + 6, 26}, c.reference_name if c.reference_name != "" else items[0], items)
+	switch choice {
+	case 0: set_reference({auto_preamp = true}, "")
+	case 1: set_reference(app.eq, "Snapshot")
+	}
+	rl.DrawRectangleRec({menu_x + 6, y + 67, menu_width, 1}, theme.border)
+	checkbox({"match", 0}, {menu_x + 6, y + 71, 68, 24}, &c.match, "Match")
+	number_field({"offset", 0}, {menu_x + menu_width - 62, y + 71, 68, 24}, &c.offset, -12, 12, .Decibels, enabled = c.match, boxed = false, align = .Right)
+}
+
+@(private="file")
+levels :: proc(x, y, slider: f32) {
+	heading(x + 16, y, 80, "LEVELS")
+	value_x := x + 87 + slider + 4
+
+	auto := rl.Rectangle{value_x + 4, y + 15, 72, 20}
+	if hovered(auto) { tooltip("Set the trim so that boosts cannot clip") }
+	if checkbox({"auto", 0}, auto, &app.eq.auto_preamp, "Auto") { app.eq.preamp = app.preamp_db } // manual starts from the current level
+
+	ahr := rl.Rectangle{x + 87, y + 15, slider - 4, 20}
+	if hovered(ahr) { tooltip("Automatic headroom: turns the output down only when it would clip, and holds that level") }
+	reduction := audio.engine_headroom_db(app.engine)
+	checkbox({"ahr", 0}, ahr, &app.monitor.headroom, fmt.tprintf("AHR %s", format_number(reduction, .Decibels)) if reduction < -0.05 else "AHR")
+
+	manual := !app.eq.auto_preamp
+	text({x + 16, y + 41, 60, 24}, "Trim")
+	trim := app.preamp_db
+	changed := ruler({"trim-ruler", 0}, {x + 87, y + 43, slider, 20}, &trim, -24, 12, theme.bands[4], manual)
+	changed |= number_field({"preamp", 0}, {value_x, y + 41, 76, 24}, &trim, -60, 12, .Decibels, enabled = manual, boxed = false, align = .Right)
+	if changed { app.eq.preamp = trim }
+
+	text({x + 16, y + 71, 60, 24}, "Volume")
+	wedge({"volume-wedge", 0}, {x + 87, y + 74, slider, 18}, &app.volume_db, -60, 0, theme.accent)
+	number_field({"volume", 0}, {value_x, y + 71, 76, 24}, &app.volume_db, -80, 0, .Decibels, boxed = false, align = .Right)
+
+	// Balance
+	centre := rl.Vector2{value_x + 76 + 48, y + 59}
+	balance := &app.monitor.balance_db
+	number_field({"balance", 0}, {centre.x - 36, y + 14, 72, 22}, balance, -12, 12, .Decibels, boxed = false)
+	drag({"balance-knob", 0}, {centre.x - 20, centre.y - 20, 40, 40}, balance, -12, 12, 0.1)
+	rl.DrawCircleV(centre, 18, theme.field)
+	rl.DrawRing(centre, 17, 18.2, 0, 360, 48, theme.border)
+	angle := f32(balance^ / 12) * 2.3 - math.PI / 2
+	direction := rl.Vector2{math.cos(angle), math.sin(angle)}
+	rl.DrawLineEx(centre + direction * 9.5, centre + direction * 15.5, 2, theme.accent)
+	text({centre.x - 10, centre.y - 9, 20, 20}, "C" if abs(balance^) < 0.05 else ("R" if balance^ > 0 else "L"), theme.text, .Small, .Center)
+	heading(centre.x - 30, y + 67, 60, "BAL", align = .Center)
+}
+
+@(private="file")
+monitor_buttons :: proc(x, y: f32) {
+	circle :: proc(id: Id, centre: rl.Vector2, on: bool, tip: string) -> (pressed: bool, ink: rl.Color) {
+		r := rl.Rectangle{centre.x - 18, centre.y - 18, 36, 36}
+		hot := hovered(r)
+		pressed = clicked(id, r)
+		if hot { tooltip(tip) }
+		rl.DrawCircleV(centre, 18, theme.tone if on else theme.field)
+		if !on { rl.DrawRing(centre, 17, 18, 0, 360, 48, theme.tone if hot else theme.border) }
+		return pressed, theme.dock if on else theme.muted
+	}
+	centre := rl.Vector2{x + 35, y + 37}
+	pressed, ink := circle({"tone-open", 0}, centre, app.tone_open, "Find peaks and dips with a tone (T)")
+	icon(centre, .Search, ink)
+	if pressed { toggle_tone_panel() }
+	centre.y = y + 81
+	pressed, ink = circle({"crossfeed", 0}, centre, app.monitor.crossfeed, "Crossfeed")
+	text({centre.x - 18, centre.y - 18, 36, 36}, "XF", ink, .Label, .Center)
+	if pressed { app.dialog = .Crossfeed }
+
+	big :: proc(id: Id, r: rl.Rectangle, label: string, on: bool, tint: rl.Color, tip: string) -> bool {
+		if hovered(r) { tooltip(tip) }
+		pressed := button(id, r, "", on, tint)
+		width := text_width(label) + 20
+		left := r.x + (r.width - width) / 2
+		color := tint if on else theme.text
+		if id.name == "mute" { rl.DrawCircleV({left + 5, r.y + r.height / 2}, 3.5, tint if on else theme.faint) }
+		else { icon({left + 5, r.y + r.height / 2}, .Power, color, 13) }
+		text({left + 20, r.y, width, r.height}, label, color)
+		return pressed
+	}
+	if big({"mute", 0}, {x + 68, y + 21, 105, 34}, "Mute", app.monitor.mute, theme.danger, "Mute (M)") { app.monitor.mute = !app.monitor.mute }
+	if big({"bypass", 0}, {x + 68, y + 63, 105, 34}, "Bypass", app.bypass, theme.accent, "Bypass the EQ (Space)") { toggle_bypass() }
+}
+
+@(private="file")
+factor_label :: proc(factor: int) -> string {
+	return fmt.tprintf("×%d · %v kHz", factor, f64(source_rate() * factor) / 1000)
+}
+
+// One label per Filter_Length, in order.
+filter_labels :: proc() -> []string {
+	labels := make([]string, len(audio.Filter_Length), context.temp_allocator)
+	for length in audio.Filter_Length {
+		taps := audio.FILTER_TAPS[length]
+		seconds := f64(taps) / 2 / max(f64(source_rate()), 1)
+		delay := fmt.tprintf("%.1f s", seconds) if seconds >= 1 else fmt.tprintf("%.0f ms", seconds * 1000)
+		total := taps * app.output_config.factor
+		size := fmt.tprintf("%.2fM", f64(total) / 1e6) if total >= 1_000_000 else fmt.tprintf("%dk", total / 1000)
+		if source_rate() == 0 { labels[int(length)] = fmt.tprintf("%v · %s taps", length, size); continue }
+		labels[int(length)] = fmt.tprintf("%v · %s taps · %s delay", length, size, delay)
+	}
+	return labels
+}
+
+// ---- Tone generator ----
+
+TONE_HEIGHT :: 82
+
+tone_row :: proc(r: rl.Rectangle) {
+	rl.DrawRectangleRec(r, theme.side)
+	rl.DrawRectangleRec({r.x, r.y, r.width, 1}, theme.border)
+	t := &app.tone
+	top, row := r.y + 8, r.y + 42
+	H :: 30
+
+	play := rl.Vector2{r.x + 36, r.y + r.height / 2}
+	hit := rl.Rectangle{play.x - 17, play.y - 17, 34, 34}
+	if hovered(hit) { tooltip("Stop the tone" if t.on else "Play the tone") }
+	if clicked({"tone", 0}, hit) { t.on = !t.on }
+	rl.DrawCircleV(play, 17, theme.tone)
+	icon(play + {0 if t.on else 1, 0}, .Pause if t.on else .Play, theme.side)
+
+	caption :: proc(x, y, w: f32, s: string) { text({x, y, w, 24}, s, theme.muted, .Body, .Center) }
+	x := r.x + 66
+	next :: proc(x: ^f32, w: f32, r: rl.Rectangle) { x^ += w + 10; rule(x^, r.y + 12, r.y + r.height - 12); x^ += 10 }
+
+	// Frequency takes the slack.
+	FIXED :: 66 + 120 + 170 + 176 + 130 + 296 + 5 * 20 + 14
+	sweep := max(r.width - FIXED, 120)
+	number_field({"tone-freq", 0}, {x + sweep / 2 - 42, top, 84, 24}, &t.freq, dsp.FREQ_MIN, dsp.FREQ_MAX, .Hertz, boxed = false)
+	tone_slider({x + 6, row, sweep - 12, H})
+	next(&x, sweep, r)
+
+	pink := t.signal != .Sine
+	kind := 1 if pink else 0
+	caption(x, top, 120, "Signal")
+	if segmented({"signal", 0}, {x, row, 120, H}, &kind, {"Sine", "Pink"}, theme.tone) { t.signal = .Sine if kind == 0 else .Octave_Noise }
+	next(&x, 120, r)
+
+	// Pink_Noise, Octave_Noise and Third_Octave_Noise follow Sine in this order.
+	bandwidth := int(t.signal) - 1
+	caption(x, top, 170, "Bandwidth")
+	if segmented({"bandwidth", 0}, {x, row, 170, H}, &bandwidth, {"Full", "1 oct", "1/3 oct"}, theme.tone, pink) { t.signal = audio.Signal(bandwidth + 1) }
+	next(&x, 170, r)
+
+	channels := [5]dsp.Channel{.Left, .Both, .Right, .Mid, .Side}
+	channel := 0
+	for c, i in channels { if c == t.channel { channel = i } }
+	caption(x, top, 176, "Channel")
+	if segmented({"tone-channel", 0}, {x, row, 176, H}, &channel, {"L", "Both", "R", "M", "S"}, theme.tone) { t.channel = channels[channel] }
+	next(&x, 176, r)
+
+	text({x, top, 50, 24}, "Level", theme.muted)
+	number_field({"tone-level", 0}, {x + 50, top, 80, 24}, &t.level_db, -80, -6, .Decibels, boxed = false, align = .Right)
+	wedge({"tone-wedge", 0}, {x + 4, row + 6, 122, 18}, &t.level_db, -80, -6, theme.tone)
+	next(&x, 130, r)
+
+	// Mark both edges of a peak or dip by ear, then correct what was heard.
+	big :: proc(id: Id, x, y: f32, label, tip: string, on := false) -> (pressed: bool, art: rl.Rectangle) {
+		r := rl.Rectangle{x, y, 58, 50}
+		if hovered(r) { tooltip(tip) }
+		pressed = button(id, r, "", on, theme.tone)
+		text({r.x, r.y + 26, r.width, 20}, label, theme.text, .Body, .Center)
+		return pressed, {r.x + 18, r.y + 6, 22, 20}
+	}
+	y := r.y + r.height - 58
+	for name, i in ([2]string{"Start", "End"}) {
+		marked := app.marks[i] > 0
+		label := format_number(app.marks[i], .Hertz) if marked else "–"
+		text({x, r.y + 5, 58, 16}, label, theme.muted, .Unit, .Center)
+		pressed, art := big({"mark", i}, x, y, name, "Mark this edge at the tone's frequency", marked)
+		icon({art.x + 11, art.y + 10}, .Flag, theme.tone)
+		if pressed { app.marks[i] = 0 if marked else t.freq }
+		x += 63
+	}
+	if icon_button({"marks-reset", 0}, {x, y + 13, 24, 24}, .Reset, "Clear the marks", theme.tone, app.marks != 0, 14) { app.marks = 0 }
+	x += 29
+	text({x, r.y + 5, 121, 16}, "I hear a", theme.muted, .Unit, .Center)
+	for name, i in ([2]string{"Peak", "Dip"}) {
+		pressed, art := big({"heard", i}, x, y, name, "Add a cut here" if i == 0 else "Add a boost here")
+		draw_filter_shape(art, .Peak, 7 if i == 0 else -7, 1.2, theme.tone, 1.8)
+		if pressed { fix_marked(-4 if i == 0 else 4) }
+		x += 63
+	}
+}
+
+// Adds a band at the tone, or fitted to the marked range when both marks are set.
+@(private="file")
+fix_marked :: proc(gain: f64) {
+	centre, q := app.tone.freq, 2.0
+	lo, hi := min(app.marks[0], app.marks[1]), max(app.marks[0], app.marks[1])
+	if lo > 0 && hi > lo * 1.01 {
+		centre = math.sqrt(lo * hi)
+		q = centre / (hi - lo)
+	}
+	add_band(centre, gain, q, app.tone.channel)
+	app.marks = 0
+}
+
+@(private="file")
+tone_slider :: proc(r: rl.Rectangle) {
+	id := Id{"tone-slider", 0}
+	if hovered(r) {
+		ui.cursor = .POINTING_HAND
+		if rl.IsMouseButtonPressed(.LEFT) { ui.active = id }
+	}
+	if ui.active == id {
+		app.tone.freq = clamp(graph_freq(r, rl.GetMousePosition().x), dsp.FREQ_MIN, dsp.FREQ_MAX)
+	}
+	x, y := graph_x(r, app.tone.freq), r.y + r.height / 2
+	rounded({r.x, y - 2, r.width, 4}, theme.border, 2)
+	rounded({r.x, y - 2, max(x - r.x, 4), 4}, theme.tone, 2)
+	rl.DrawCircleV({x, y}, 7, theme.text)
+	rl.DrawCircleV({x, y}, 5, theme.side)
+}
+
+// ---- Status bar ----
+
+status_bar :: proc(r: rl.Rectangle) {
+	rl.DrawRectangleRec(r, theme.status)
+	rl.DrawRectangleRec({r.x, r.y, r.width, 1}, theme.line)
+	mid := r.y + r.height / 2
+	e := app.engine
+
+	METERS :: 300
+	right := r.x + r.width - 20
+	draw_led_meter({right - METERS + 24, mid - 7, 210, 3}, app.meter_in, false)
+	draw_led_meter({right - METERS + 24, mid - 2, 210, 8}, app.meter_out, app.clip_until > rl.GetTime())
+	peak := 20 * math.log10(f64(max(app.meter_out, 1e-6)))
+	level := "CLIP" if app.clip_until > rl.GetTime() else (format_number(peak, .Decibels) if peak > -60 else "– dB")
+	text({right - 62, r.y, 62, r.height}, level, theme.danger if app.clip_until > rl.GetTime() else theme.text, .Small, .Right)
+	if hovered({right - METERS, r.y, METERS, r.height}) { tooltip("Peak level: input above, output below") }
+
+	needs_routing := e.running && !source_is_default()
+	message, color := engine_status()
+	light := theme.warn if app.block.active || needs_routing else (theme.good if e.running else theme.faint)
+	rl.DrawCircleV({r.x + 27, mid}, 5.5, fade(light, 0.18))
+	rl.DrawCircleV({r.x + 27, mid}, 3, light)
+
+	area := rl.Rectangle{r.x + 38, r.y, right - METERS - r.x - 58, r.height}
+	if needs_routing {
+		if button({"sound-settings", 0}, {area.x + area.width - 124, r.y + 4, 124, r.height - 8}, "Sound settings") {
+			win.ShellExecuteW(nil, "open", "ms-settings:sound", nil, nil, win.SW_SHOWNORMAL)
+		}
+		area.width -= 136
+	}
+	healthy := e.running && !needs_routing && !app.block.active && app.message == ""
+	if app.message != "" { message, color = app.message, theme.warn if app.message_is_warning else theme.text }
+	if healthy { message, color = "Running", theme.text }
+	text_fitted(area, message, color, .Small)
+	details := rl.Rectangle{r.x + 16, r.y + 4, min(text_width(message, .Small) + 28, area.width + 22), r.height - 8}
+	if hovered(details) { tooltip("Engine details") }
+	if clicked({"engine", 0}, details) { app.dialog = .Engine }
+	if healthy {
+		field :: proc(x: ^f32, r: rl.Rectangle, label, value: string, color: rl.Color) {
+			text({x^, r.y, 40, r.height}, label, theme.muted, .Unit)
+			x^ += text_width(label, .Unit) + 5
+			text({x^, r.y, 200, r.height}, value, color, .Small)
+			x^ += text_width(value, .Small) + 16
+		}
+		x := r.x + r.width * 0.3
+		field(&x, r, "IN", fmt.tprintf("%v kHz%s", e.source_rate / 1000, " clock-synced" if audio.engine_clock_synced(e) else ""), theme.muted)
+		field(&x, r, "OUT", fmt.tprintf("%v kHz %s", e.sample_rate / 1000, "exclusive" if e.config.exclusive else "shared"), theme.muted)
+		field(&x, r, "DELAY", fmt.tprintf("%.0f ms", e.latency * 1000), theme.muted)
+		if dropouts := audio.engine_dropouts(e); dropouts > 0 { field(&x, r, "DROPOUTS", fmt.tprint(dropouts), theme.warn) }
+	}
+}
+
+engine_status :: proc() -> (string, rl.Color) {
+	switch {
+	case app.block.active:
+		return block_status(), theme.warn
+	case !app.engine.running:
+		return "Stopped. Capture an unused device, play to your headphones, then press the power button.", theme.muted
+	case !source_is_default():
+		return fmt.tprintf("Running. To hear apps through EQ, set the Windows output to \"%s\".", app.source), theme.warn
+	}
+	e := app.engine
+	mode := "exclusive" if e.config.exclusive else "shared"
+	dropouts := audio.engine_dropouts(e)
+	synced := " clock-synced" if audio.engine_clock_synced(e) else ""
+	status := fmt.tprintf("Running   ·   in %v kHz%s   ·   out %v kHz %s   ·   64-bit   ·   delay about %.0f ms", e.source_rate / 1000, synced, e.sample_rate / 1000, mode, e.latency * 1000)
+	if dropouts > 0 { return fmt.tprintf("%s   ·   %d dropouts", status, dropouts), theme.warn }
+	return status, theme.muted
+}
+
+@(private="file")
+draw_led_meter :: proc(r: rl.Rectangle, peak: f32, clipped: bool) {
+	FLOOR :: -60.0
+	db := 20 * math.log10(max(peak, 1e-6))
+	PITCH :: 3
+	count := int(r.width / PITCH)
+	for i in 0 ..< count {
+		at := FLOOR * (1 - (f32(i) + 0.5) / f32(count))
+		color := theme.danger if at > -4 else (theme.warn if at > -12 else theme.good)
+		lit := db >= at || (clipped && at > -4)
+		rl.DrawRectangleRec({r.x + f32(i) * PITCH, r.y, 2, r.height}, color if lit else fade(color, 0.2))
+	}
+}
+
+update_meters :: proc() {
+	m: audio.Meters
+	if app.engine.running { m = audio.engine_meters(app.engine) }
+	decay := math.pow(10, -24 * rl.GetFrameTime() / 20) // 24 dB per second
+	app.meter_in  = max(m.input, app.meter_in * decay)
+	app.meter_out = max(m.output, app.meter_out * decay)
+	if m.clipped { app.clip_until = rl.GetTime() + 1.5 }
+}
+
+// ---- Auto-EQ ----
+
+apply_auto_eq :: proc() {
+	// Separately measured channels are always fitted separately, unless the editor
+	// is set to one of them.
+	Fit :: struct { curve: dsp.Curve, channel: dsp.Channel }
+	fits := []Fit{{app.measurement, app.channel}}
+	if app.right != nil {
+		fits = {{app.measurement, .Left}, {app.right, .Right}}
+		if app.channel == .Left { fits = fits[:1] } else if app.channel == .Right { fits = fits[1:] }
+	}
+
+	fitted := app.eq
+	if app.fit_replace {
+		fitted.count = 0
+		fitted.bands = {}
+	} else {
+		for fit in fits { dsp.fitted_remove(&fitted, fit.channel) }
+	}
+
+	if app.fit_precise {
+		corrections: [2]dsp.Curve
+		defer for c in corrections { delete(c) }
+		for fit in fits {
+			correction, ok := dsp.precise_correction(fit.curve, app.target, app.fit_limit)
+			if !ok { continue }
+			switch fit.channel {
+			case .Left:  corrections[0] = correction
+			case .Right: corrections[1] = correction
+			case .Both, .Mid, .Side: // convolution works on left and right only
+				corrections[0] = correction
+				corrections[1] = slice.clone(correction)
+			}
+		}
+		if corrections[0] == nil && corrections[1] == nil { note("No improvement found with these limits."); return }
+		app.eq = fitted
+		rate := source_rate()
+		use_precise(dsp.precise_impulse(corrections, f64(rate if rate > 0 else 48_000)))
+		note("Precise filter applied. Save as WAV… in the preset menu writes it for other players.")
+	} else {
+		added := 0
+		for fit in fits { added += dsp.auto_eq(&fitted, fit.curve, app.target, fit.channel, app.fit_limit, int(app.fit_bands)) }
+		if added == 0 { note("No improvement found with these limits."); return }
+		app.eq = fitted
+		if app.precise { unload_impulse() } // or the correction would apply twice
+		note("Added %d filters.", added)
+	}
+	select_band(-1)
+}

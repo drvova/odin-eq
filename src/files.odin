@@ -1,0 +1,397 @@
+package main
+
+import "core:encoding/json"
+import "core:fmt"
+import "core:os"
+import "core:path/filepath"
+import "core:strings"
+import win "core:sys/windows"
+import rl "vendor:raylib"
+
+import "audio"
+import "dsp"
+
+@(private="file") PRESET_FILTER :: "Parametric EQ (*.txt)\x00*.txt\x00All files\x00*.*\x00\x00"
+@(private="file") WAV_FILTER :: "WAV files (*.wav)\x00*.wav\x00\x00"
+@(private="file") IMPULSE_FILTER :: "Impulse response (*.wav)\x00*.wav\x00All files\x00*.*\x00\x00"
+@(private="file") CURVE_FILTER  :: "Frequency response (*.csv, *.txt)\x00*.csv;*.txt\x00All files\x00*.*\x00\x00"
+
+// Returns "" when cancelled. The result lives in the temporary allocator.
+@(private="file")
+file_dialog :: proc(save: bool, title, filter: string, extension := "txt") -> string {
+	path: [win.MAX_PATH_WIDE]u16
+	info := win.OPENFILENAMEW{
+		lStructSize = size_of(win.OPENFILENAMEW),
+		hwndOwner   = win.HWND(rl.GetWindowHandle()),
+		lpstrFilter = win.utf8_to_wstring(filter),
+		lpstrTitle  = win.utf8_to_wstring(title),
+		lpstrFile   = raw_data(path[:]),
+		nMaxFile    = len(path),
+		lpstrDefExt = win.utf8_to_wstring(extension),
+		Flags       = (win.SAVE_FLAGS if save else win.OPEN_FLAGS) | win.OFN_NOCHANGEDIR,
+	}
+	ok := win.GetSaveFileNameW(&info) if save else win.GetOpenFileNameW(&info)
+	if !ok { return "" }
+	result, _ := win.wstring_to_utf8(cstring16(raw_data(path[:])), -1, context.temp_allocator)
+	return result
+}
+
+open_preset :: proc() {
+	path := file_dialog(false, "Open preset", PRESET_FILTER)
+	if path == "" { return }
+	// Confirm the source's design sample rate once; most Equalizer APO presets
+	// target 44.1 or 48 kHz and the choice shifts the filters near Nyquist.
+	set_string(&app.pending_preset, path)
+	app.pending_rate = 48_000
+	app.dialog = .Preset_Source
+}
+
+import_pending_preset :: proc() {
+	if app.pending_preset == "" { return }
+	load_preset(app.pending_preset)
+	set_string(&app.pending_preset, "")
+}
+
+load_preset :: proc(path: string) {
+	data, err := os.read_entire_file(path, context.temp_allocator)
+	if err != nil { warn("%s could not be read.", filepath.base(path)); return }
+	state, skipped := dsp.preset_parse(string(data))
+	if state.count == 0 && state.tilt == 0 && state.contrast == 0 {
+		warn("%s contains no supported EQ filters.", filepath.base(path))
+		return
+	}
+	app.eq = state
+	select_band(-1)
+	name := filepath.base(path)
+	// Drop the .txt suffix for display, keep it in the file name.
+	if strings.has_suffix(name, ".txt") || strings.has_suffix(name, ".TXT") {
+		name = name[:len(name) - 4]
+	}
+	set_string(&app.preset_name, name)
+	if skipped > 0 {
+		warn("Opened %s, but %d unsupported line(s) were skipped, so it may sound different.", filepath.base(path), skipped)
+	} else {
+		note("Opened %s", filepath.base(path))
+	}
+}
+
+// Automatic headroom's share of an exported preamp.
+@(private="file")
+exported_ahr_db :: proc() -> f64 {
+	return 0 if app.export_without_headroom else audio.engine_headroom_db(app.engine)
+}
+
+save_preset :: proc() {
+	path := file_dialog(true, "Save preset", PRESET_FILTER)
+	if path == "" { return }
+	// `eq.preamp` is the last manual value; `preamp_db` is what Auto applies now.
+	preamp := app.eq.preamp if app.export_without_headroom else app.preamp_db + exported_ahr_db()
+	content := dsp.preset_format(&app.eq, preamp, context.temp_allocator)
+	if os.write_entire_file(path, content) != nil { warn("%s could not be saved.", filepath.base(path)); return }
+	name := filepath.base(path)
+	if strings.has_suffix(name, ".txt") || strings.has_suffix(name, ".TXT") {
+		name = name[:len(name) - 4]
+	}
+	set_string(&app.preset_name, name)
+	note("Saved %s", filepath.base(path))
+}
+
+open_measurement :: proc() {
+	if path := file_dialog(false, "Open measurement", CURVE_FILTER); path != "" { load_measurement(path) }
+}
+
+open_target :: proc() {
+	if path := file_dialog(false, "Open target", CURVE_FILTER); path != "" && load_curve(&app.target, path) {
+		set_string(&app.target_name, filepath.stem(path))
+	}
+}
+
+open_overlay :: proc() {
+	if len(app.overlays) == MAX_OVERLAYS { warn("Up to %d headphones can be compared.", MAX_OVERLAYS); return }
+	path := file_dialog(false, "Open measurement to compare", CURVE_FILTER)
+	if path == "" { return }
+	overlay: Overlay
+	if !load_curve(&overlay.curve, path) { return }
+	set_string(&overlay.name, filepath.stem(path))
+	append(&app.overlays, overlay)
+}
+
+remove_overlay :: proc(index: int) {
+	delete(app.overlays[index].name)
+	delete(app.overlays[index].curve)
+	ordered_remove(&app.overlays, index)
+}
+
+load_measurement :: proc(path: string) {
+	if !load_curve(&app.measurement, path) { return }
+	delete(app.right)
+	app.right = nil
+	set_string(&app.measurement_name, filepath.stem(path))
+}
+
+unload_measurement :: proc() {
+	delete(app.measurement)
+	delete(app.right)
+	app.measurement, app.right = nil, nil
+	set_string(&app.measurement_name, "")
+}
+
+choose_import_path :: proc(side: int) {
+	path := file_dialog(false, "Open right measurement" if side == 1 else "Open left measurement", CURVE_FILTER)
+	if path != "" { set_string(&app.import_paths[side], path) }
+}
+
+load_stereo_measurement :: proc(left, right: string) -> bool {
+	texts: [2]string
+	for path, side in ([2]string{left, right}) {
+		data, err := os.read_entire_file(path, context.temp_allocator)
+		if err != nil { warn("%s could not be read.", filepath.base(path)); return false }
+		texts[side] = string(data)
+	}
+	pair, ok := dsp.curve_parse_pair(texts[0], texts[1])
+	if !ok { warn("One of the files has no frequency and level columns."); return false }
+	unload_measurement()
+	app.measurement, app.right = pair[0], pair[1]
+	set_string(&app.measurement_name, filepath.stem(left))
+	note("Loaded separate left and right measurements.")
+	return true
+}
+
+load_curve :: proc(curve: ^dsp.Curve, path: string) -> bool {
+	data, err := os.read_entire_file(path, context.temp_allocator)
+	if err != nil { warn("%s could not be read.", filepath.base(path)); return false }
+	loaded, ok := dsp.curve_parse(string(data))
+	if !ok { warn("%s has no frequency and level columns.", filepath.base(path)); return false }
+	delete(curve^)
+	curve^ = loaded
+	note("Loaded %s", filepath.base(path))
+	return true
+}
+
+// Writes what the precise filter and the bands do together, one file per sample rate,
+// since a convolver needs the filter at the rate of the music.
+save_precise_wav :: proc() {
+	if !app.precise { warn("First run Auto-EQ in Precise mode; that filter is what gets saved."); return }
+	path := file_dialog(true, "Save as WAV", WAV_FILTER, "wav")
+	if path == "" { return }
+	base := path[:len(path) - 4] if strings.equal_fold(filepath.ext(path), ".wav") else path
+	rates := [?]int{44_100, 48_000, 88_200, 96_000, 176_400, 192_000}
+	names: [len(rates)]string
+	existing := 0
+	for rate, i in rates {
+		names[i] = fmt.tprintf("%s %d Hz.wav", base, rate)
+		if os.exists(names[i]) { existing += 1 }
+	}
+	if existing > 0 {
+		// The save dialog only asked about the bare name.
+		question := fmt.tprintf("Replace %d existing files named \"%s … Hz.wav\"?", existing, filepath.base(base))
+		if win.MessageBoxW(win.HWND(rl.GetWindowHandle()), win.utf8_to_wstring(question), "Save as WAV", win.MB_YESNO) != win.IDYES { return }
+	}
+	ahr_db := exported_ahr_db() // it can change while the files are written
+	for rate, i in rates {
+		samples := dsp.precise_render(&app.eq, &app.impulse, f64(rate), ahr_db)
+		data := dsp.impulse_format(samples, rate)
+		error := os.write_entire_file(names[i], data)
+		delete(data)
+		delete(samples[0])
+		delete(samples[1])
+		if error != nil { warn("%s could not be saved.", filepath.base(names[i])); return }
+	}
+	for b in app.eq.bands[:app.eq.count] {
+		if b.enabled && b.gain != 0 && (b.channel == .Mid || b.channel == .Side) {
+			warn("Saved %d files without the Mid and Side bands, which a stereo WAV can't hold.", len(rates))
+			return
+		}
+	}
+	note("Saved %d files, one per sample rate, including your bands and preamp.", len(rates))
+}
+
+open_impulse :: proc() {
+	if path := file_dialog(false, "Open impulse response", IMPULSE_FILTER); path != "" { load_impulse(path) }
+}
+
+load_impulse :: proc(path: string) -> bool {
+	data, err := os.read_entire_file(path, context.allocator)
+	defer delete(data)
+	if err != nil { warn("%s could not be read.", filepath.base(path)); return false }
+	loaded, error := dsp.impulse_parse(data)
+	if error != "" { warn("%s %s.", filepath.base(path), error); return false }
+	dsp.impulse_destroy(&app.impulse)
+	app.impulse = loaded
+	app.precise = false
+	set_string(&app.impulse_path, path)
+	impulse_changed()
+	note("Loaded %s", filepath.base(path))
+	return true
+}
+
+// Takes ownership of a filter made by Auto-EQ.
+use_precise :: proc(impulse: dsp.Impulse) {
+	dsp.impulse_destroy(&app.impulse)
+	app.impulse = impulse
+	app.precise = true
+	saved.precise = false
+	set_string(&app.impulse_path, "")
+	impulse_changed()
+}
+
+unload_impulse :: proc() {
+	dsp.impulse_destroy(&app.impulse)
+	app.precise = false
+	set_string(&app.impulse_path, "")
+	impulse_changed()
+}
+
+// A dropped .wav is an impulse response and a .csv a measurement. A dropped .txt is a preset if it parses as one.
+handle_dropped_files :: proc() {
+	if !rl.IsFileDropped() { return }
+	files := rl.LoadDroppedFiles()
+	defer rl.UnloadDroppedFiles(files)
+	for path in files.paths[:files.count] {
+		p := string(path)
+		if strings.equal_fold(filepath.ext(p), ".wav") { load_impulse(p); continue }
+		data, _ := os.read_entire_file(p, context.temp_allocator)
+		if state, _ := dsp.preset_parse(string(data)); state.count > 0 { load_preset(p) } else { load_measurement(p) }
+	}
+}
+
+// ---- Session: restored on the next launch ----
+
+@(private="file")
+Session :: struct {
+	source, output: string,
+	running:        bool,
+	auto_preamp:    bool,
+	volume_db:      f64,
+	impulse:        string,
+	exclusive:      bool,
+	upsampling:     int,
+	filter:         audio.Filter_Length,
+	light:          bool,
+	monitor:        audio.Monitor,
+	channel:        int,
+	precise:        bool, // `impulse` is our own filter, kept next to this file
+	export_without_headroom: bool,
+}
+
+@(private="file")
+session_path :: proc(name: string) -> (path: string, ok: bool) {
+	root, err := os.user_config_dir(context.temp_allocator, roaming = true)
+	if err != nil { return "", false }
+	dir, _ := os.join_path({root, "OdinEQ"}, context.temp_allocator)
+	if !os.exists(dir) && os.make_directory_all(dir) != nil { return "", false }
+	joined, _ := os.join_path({dir, name}, context.temp_allocator)
+	return joined, true
+}
+
+// What is on disk already, so that autosaving only writes changes.
+@(private="file")
+saved: struct {
+	settings, eq: string,
+	precise:      bool, // precise.wav holds the current filter
+	checked_at:   f64,
+}
+
+// Saves changes within a few seconds, so that a crash cannot lose more than that.
+session_autosave :: proc() {
+	INTERVAL :: 2.0
+	if rl.GetTime() - saved.checked_at < INTERVAL || rl.IsMouseButtonDown(.LEFT) { return }
+	saved.checked_at = rl.GetTime()
+	session_save(only_changes = true)
+}
+
+// Replaces a file in one step: a crash or power cut leaves the old or the new one, never a part.
+@(private="file")
+replace_file :: proc(path: string, data: []byte) -> bool {
+	temporary := fmt.tprintf("%s.new", path)
+	file, err := os.create(temporary)
+	if err != nil { return false }
+	_, err = os.write(file, data)
+	if err == nil { err = os.sync(file) }
+	closed := os.close(file)
+	return err == nil && closed == nil && os.rename(temporary, path) == nil
+}
+
+session_save :: proc(only_changes := false) {
+	settings_path := session_path("settings.json") or_else ""
+	eq_path := session_path("session.txt") or_else ""
+	if settings_path == "" || eq_path == "" { warn("Settings could not be saved."); return }
+	impulse_path := app.impulse_path
+	if app.precise {
+		impulse_path = session_path("precise.wav") or_else ""
+		if !saved.precise && impulse_path != "" {
+			data := dsp.impulse_format(app.impulse.samples, int(app.impulse.sample_rate), context.temp_allocator)
+			saved.precise = replace_file(impulse_path, data)
+		}
+		if !saved.precise { impulse_path = "" }
+	}
+	session := Session{
+		source      = app.source,
+		output      = app.output,
+		running     = audio_wanted(),
+		auto_preamp = app.eq.auto_preamp,
+		volume_db   = app.volume_db,
+		impulse     = impulse_path,
+		exclusive   = app.output_config.exclusive,
+		upsampling  = app.output_config.factor,
+		filter      = app.output_config.filter,
+		light       = app.light,
+		monitor     = app.monitor,
+		channel     = int(app.channel),
+		precise     = app.precise,
+		export_without_headroom = app.export_without_headroom,
+	}
+	data, err := json.marshal(session, {pretty = true}, context.temp_allocator)
+	eq := dsp.preset_format(&app.eq, app.eq.preamp, context.temp_allocator)
+	if only_changes && string(data) == saved.settings && eq == saved.eq { return }
+	// Remembered even if writing fails, so that autosaving warns once per change.
+	set_string(&saved.settings, string(data))
+	set_string(&saved.eq, eq)
+	if err != nil || !replace_file(settings_path, data) || !replace_file(eq_path, transmute([]byte)eq) {
+		warn("Settings could not be saved.")
+	}
+}
+
+// Returns whether audio was running when the session was saved.
+session_load :: proc() -> (resume: bool) {
+	if path, ok := session_path("session.txt"); ok && os.exists(path) {
+		if data, err := os.read_entire_file(path, context.temp_allocator); err == nil {
+			app.eq, _ = dsp.preset_parse(string(data))
+		}
+	}
+	app.eq.auto_preamp = true
+	path, ok := session_path("settings.json")
+	if !ok || !os.exists(path) { return false }
+	session: Session
+	data, err := os.read_entire_file(path, context.temp_allocator)
+	if err != nil || json.unmarshal(data, &session, allocator = context.temp_allocator) != nil {
+		// Set aside, because the next save would overwrite it.
+		aside := session_path("settings-unreadable.json") or_else ""
+		if aside != "" && os.rename(path, aside) == nil {
+			warn("Saved settings could not be read, so defaults are used. The old file is now settings-unreadable.json.")
+		} else {
+			warn("Saved settings could not be read, so defaults are used.")
+		}
+		return false
+	}
+	app.eq.auto_preamp = session.auto_preamp
+	set_string(&app.source, session.source)
+	set_string(&app.output, session.output)
+	app.volume_db = clamp(session.volume_db, -80, 0)
+	switch session.upsampling {
+	case 2, 4, 8, 16: app.output_config = {true, session.upsampling, session.filter}
+	case:             app.output_config = {session.exclusive, 1, session.filter}
+	}
+	app.light = session.light
+	app.monitor = session.monitor
+	if app.monitor.cutoff_hz == 0 { app.monitor.cutoff_hz = 650 }
+	if app.monitor.feed_db == 0 { app.monitor.feed_db = -9.5 }
+	if session.channel >= 0 && session.channel < len(dsp.Channel) { app.channel = dsp.Channel(session.channel) }
+	app.export_without_headroom = session.export_without_headroom
+	if session.impulse != "" && load_impulse(session.impulse) && session.precise {
+		app.precise = true
+		saved.precise = true
+		set_string(&app.impulse_path, "")
+	}
+	return session.running
+}
