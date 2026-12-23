@@ -253,6 +253,13 @@ legend :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 	}
 	if dsp.impulse_loaded(&app.impulse) { entry(&x, r, "Precise filter" if app.precise else "Convolution", theme.tone) }
 	if app.compare.enabled { entry(&x, r, "Reference", theme.muted) }
+	if channel := result_channel(); channel != .Both && app.eq.count > 0 {
+		start := x
+		entry(&x, r, "Result for Mid" if channel == .Mid else "Result for Side", theme.result)
+		if hovered({start, r.y, x - start, r.height}) {
+			tooltip("Sound that is the same in both channels, such as vocals" if channel == .Mid else "Sound that differs between the channels, such as width and reverb")
+		}
+	}
 	if x == r.x && app.eq.count == 0 {
 		text_fitted({x, r.y, readout_left - x - 16, r.height}, "Double-click the graph to add a band, or drop a preset, measurement or .wav here", theme.faint, .Small)
 	}
@@ -273,7 +280,7 @@ draw_readout :: proc(r: rl.Rectangle, plot: rl.Rectangle) -> (left: f32) {
 	side := 1 if app.channel == .Right else 0
 	curve := app.right if side == 1 && app.right != nil else app.measurement
 	before := dsp.curve_at(curve, freq) if curve != nil else 0
-	after := before + dsp.program_response_db(&app.program, side, freq, display_rate())
+	after := before + result_db(&app.program, side, freq, display_rate())
 	if dsp.impulse_loaded(&app.impulse) { after += dsp.curve_at(app.impulse.curves[side], freq) }
 	x := right - 62
 	text({x, r.y, 62, r.height}, format_number(after, .Decibels), theme.accent, .Body, .Right)

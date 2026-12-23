@@ -42,6 +42,26 @@ graph_db :: proc(plot: rl.Rectangle, y: f32) -> f64 {
 	return (0.5 - f64((y - plot.y) / plot.height)) * 2 * app.graph.range_db
 }
 
+// The kind of sound the result line describes: .Mid (the same in both channels) or .Side
+// (opposite in both) while editing one of those, otherwise .Both, which leaves them out.
+result_channel :: proc() -> dsp.Channel {
+	if app.selected >= 0 {
+		if channel := app.eq.bands[app.selected].channel; channel == .Mid || channel == .Side { return channel }
+	}
+	return app.channel if app.channel == .Mid || app.channel == .Side else .Both
+}
+
+// What a program does to such sound on the left (0) or right (1). With different filters
+// on left and right, some mid turns into side and back, which this leaves out.
+result_db :: proc(p: ^dsp.Program, side: int, freq, sample_rate: f64) -> f64 {
+	db := dsp.program_response_db(p, side, freq, sample_rate)
+	#partial switch result_channel() {
+	case .Mid:  db += dsp.program_response_db(p, 2, freq, sample_rate)
+	case .Side: db += dsp.program_response_db(p, 3, freq, sample_rate)
+	}
+	return db
+}
+
 graph :: proc(plot: rl.Rectangle) {
 	card := card_area(plot)
 	graph_input(plot, card)
@@ -263,7 +283,7 @@ draw_curves :: proc(plot: rl.Rectangle) {
 		dashed := ui.active == Id{"offset", 0}
 		for i in 0 ..< count {
 			x, f := at(plot, i, count)
-			db := dsp.program_response_db(&c.program, 0, f, fs) + (c.offset if c.match else 0)
+			db := result_db(&c.program, 0, f, fs) + (c.offset if c.match else 0)
 			points[i] = {x, graph_y(plot, db)}
 		}
 		color := fade(theme.muted, 0.9)
@@ -281,7 +301,7 @@ draw_curves :: proc(plot: rl.Rectangle) {
 	for side in 0 ..< (2 if stereo else 1) {
 		for i in 0 ..< count {
 			_, f := at(plot, i, count)
-			effect[side][i] = dsp.program_response_db(&app.program, side, f, fs)
+			effect[side][i] = result_db(&app.program, side, f, fs)
 			if convolving { effect[side][i] += dsp.curve_at(app.impulse.curves[side], f) }
 		}
 	}
