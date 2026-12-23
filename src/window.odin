@@ -20,7 +20,22 @@ window_init_frame :: proc() {
 	original_proc = transmute(win.WNDPROC)win.SetWindowLongPtrW(hwnd, win.GWLP_WNDPROC, transmute(win.LONG_PTR)win.WNDPROC(frame_proc))
 	margins := win.MARGINS{0, 0, 1, 0} // a non-empty frame keeps the window shadow
 	win.DwmExtendFrameIntoClientArea(hwnd, &margins)
+	// The size asked for at the start can be larger than a small or strongly scaled screen.
+	area, r := work_area(hwnd), win.RECT{}
+	win.GetWindowRect(hwnd, &r)
+	width, height := min(r.right - r.left, area.right - area.left), min(r.bottom - r.top, area.bottom - area.top)
+	if width < r.right - r.left || height < r.bottom - r.top {
+		win.SetWindowPos(hwnd, nil, (area.left + area.right - width) / 2, (area.top + area.bottom - height) / 2, width, height, win.SWP_NOZORDER | win.SWP_NOACTIVATE)
+	}
 	win.SetWindowPos(hwnd, nil, 0, 0, 0, 0, win.SWP_FRAMECHANGED | win.SWP_NOMOVE | win.SWP_NOSIZE | win.SWP_NOZORDER | win.SWP_NOACTIVATE)
+}
+
+// The window's screen without the taskbar.
+@(private="file")
+work_area :: proc "contextless" (hwnd: win.HWND) -> win.RECT {
+	info := win.MONITORINFO{cbSize = size_of(win.MONITORINFO)}
+	win.GetMonitorInfoW(win.MonitorFromWindow(hwnd, .MONITOR_DEFAULTTONEAREST), &info)
+	return info.rcWork
 }
 
 @(private="file")
@@ -42,6 +57,14 @@ frame_proc :: proc "system" (hwnd: win.HWND, msg: win.UINT, wparam: win.WPARAM, 
 			area.left += b; area.top += b; area.right -= b; area.bottom -= b
 		}
 		return 0
+	case win.WM_GETMINMAXINFO:
+		result := win.CallWindowProcW(original_proc, hwnd, msg, wparam, lparam)
+		area, scale := work_area(hwnd), f32(win.GetDpiForWindow(hwnd)) / 96
+		(^win.MINMAXINFO)(uintptr(lparam)).ptMinTrackSize = {
+			min(i32(MIN_WIDTH * scale), area.right - area.left),
+			min(i32(MIN_HEIGHT * scale), area.bottom - area.top),
+		}
+		return result
 	case win.WM_NCHITTEST:
 		if win.IsZoomed(hwnd) { return win.HTCLIENT }
 		x, y := i32(i16(lparam & 0xFFFF)), i32(i16((lparam >> 16) & 0xFFFF))

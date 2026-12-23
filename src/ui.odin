@@ -5,6 +5,7 @@ import "core:math"
 import "core:strconv"
 import "core:strings"
 import rl "vendor:raylib"
+import tt "vendor:stb/truetype"
 
 import "audio"
 
@@ -77,7 +78,7 @@ Font_Size :: enum { Unit, Small, Label, Body, Title, Logo }
 // Line heights: raylib sizes a font by its ascent plus descent, not by its em.
 FONT_PX := [Font_Size]f32{.Unit = 13, .Small = 15, .Label = 14.5, .Body = 17.5, .Title = 21, .Logo = 26}
 @(private="file", rodata)
-TRACKING := [Font_Size]f32{.Unit = 0, .Small = 0, .Label = 0.2, .Body = -0.1, .Title = -0.3, .Logo = -0.6}
+TRACKING := [Font_Size]f32{.Unit = -0.2, .Small = -0.4, .Label = -0.2, .Body = -0.5, .Title = -0.5, .Logo = -0.8}
 
 @(private="file") FONT_MEDIUM   := #load("assets/InstrumentSans-Medium.ttf")
 @(private="file") FONT_SEMIBOLD := #load("assets/InstrumentSans-SemiBold.ttf")
@@ -151,12 +152,9 @@ ui: UI
 ui_begin :: proc() {
 	// raylib reports the window size and the mouse in logical pixels and scales
 	// drawing to the display itself. Only the fonts have to be rasterized at the
-	// physical size, and the minimum window size is a physical one.
+	// physical size.
 	scale := max(rl.GetWindowScaleDPI().x, 1)
-	if scale != ui.font_scale {
-		load_fonts(scale)
-		rl.SetWindowMinSize(i32(f32(MIN_WIDTH) * scale), i32(f32(MIN_HEIGHT) * scale))
-	}
+	if scale != ui.font_scale { load_fonts(scale) }
 	ui.width, ui.height = f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
 	ui.cursor = .DEFAULT
 	ui.edit_seen = false
@@ -194,7 +192,20 @@ load_fonts :: proc(scale: f32) {
 	}
 	for size in Font_Size {
 		data := FONT_MEDIUM if size == .Unit || size == .Small else FONT_SEMIBOLD
-		ui.fonts[size] = load(data, FONT_PX[size] * scale, codepoints[:])
+		font := load(data, FONT_PX[size] * scale, codepoints[:])
+		// raylib cuts the widths of the characters down to whole pixels, which at small
+		// sizes all but removes the spaces. Rounding them, spacing included, keeps every
+		// character on a whole pixel without that loss.
+		outline: tt.fontinfo
+		assert(bool(tt.InitFont(&outline, raw_data(data), 0)))
+		px := tt.ScaleForPixelHeight(&outline, f32(font.baseSize))
+		for &glyph in font.glyphs[:font.glyphCount] {
+			advance, bearing: i32
+			tt.GetCodepointHMetrics(&outline, glyph.value, &advance, &bearing)
+			tracking := TRACKING[size] * scale if glyph.value != ' ' else 0
+			glyph.advanceX = max(i32(math.round(f32(advance) * px + tracking)), 1)
+		}
+		ui.fonts[size] = font
 	}
 	icons: [dynamic]rune
 	defer delete(icons)
@@ -205,8 +216,12 @@ load_fonts :: proc(scale: f32) {
 
 // ---- Drawing helpers ----
 
+// The size a font was rasterized at, in logical pixels; drawn at any other it would blur.
+@(private="file")
+font_px :: proc(size: Font_Size) -> f32 { return f32(ui.fonts[size].baseSize) / ui.font_scale }
+
 text_width :: proc(s: string, size := Font_Size.Body) -> f32 {
-	return rl.MeasureTextEx(ui.fonts[size], strings.clone_to_cstring(s, context.temp_allocator), FONT_PX[size], TRACKING[size]).x
+	return rl.MeasureTextEx(ui.fonts[size], strings.clone_to_cstring(s, context.temp_allocator), font_px(size), 0).x
 }
 
 snap :: proc(v: f32) -> f32 { return math.round(v * ui.font_scale) / ui.font_scale }
@@ -215,14 +230,14 @@ snap :: proc(v: f32) -> f32 { return math.round(v * ui.font_scale) / ui.font_sca
 text :: proc(r: rl.Rectangle, s: string, color := rl.Color{}, size := Font_Size.Body, align := Align.Left) {
 	c := strings.clone_to_cstring(s, context.temp_allocator)
 	tint := color if (color != {}) else theme.text
-	extent := rl.MeasureTextEx(ui.fonts[size], c, FONT_PX[size], TRACKING[size])
+	extent := rl.MeasureTextEx(ui.fonts[size], c, font_px(size), 0)
 	x := r.x
 	switch align {
 	case .Left:
 	case .Center: x += (r.width - extent.x) / 2
 	case .Right:  x += r.width - extent.x
 	}
-	rl.DrawTextEx(ui.fonts[size], c, {snap(x), snap(r.y + (r.height - extent.y) / 2)}, FONT_PX[size], TRACKING[size], tint)
+	rl.DrawTextEx(ui.fonts[size], c, {snap(x), snap(r.y + (r.height - extent.y) / 2)}, font_px(size), 0, tint)
 }
 
 text_fitted :: proc(r: rl.Rectangle, s: string, color := rl.Color{}, size := Font_Size.Body, align := Align.Left) {
