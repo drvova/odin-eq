@@ -157,7 +157,8 @@ UI :: struct {
 	refused:       bool,
 
 	tip:           string, // tooltip text for the current frame
-	tip_at:        rl.Vector2,
+	tip_at:        rl.Rectangle, // the control it belongs to
+	pointed:       rl.Rectangle, // the last area that `hovered` found under the pointer
 	tip_since:     f64, // when the pointer came to rest on something with a tooltip
 	tip_seen:      f64, // when there was last a tooltip
 	cursor:        rl.MouseCursor,
@@ -625,7 +626,9 @@ inset :: proc(r: rl.Rectangle, x, y: f32) -> rl.Rectangle {
 
 hovered :: proc(r: rl.Rectangle) -> bool {
 	if ui.blocked || ui.menu_open || ui.active != {} { return false }
-	return rl.CheckCollisionPointRec(rl.GetMousePosition(), r)
+	if !rl.CheckCollisionPointRec(rl.GetMousePosition(), r) { return false }
+	ui.pointed = r
+	return true
 }
 
 // True on release inside the widget that was pressed.
@@ -666,7 +669,8 @@ round_button :: proc(id: Id, centre: rl.Vector2, radius: f32, on: bool, tint: rl
 }
 
 // Shown next frame at the pointer; one widget wins.
-tooltip :: proc(s: string) { ui.tip = s; ui.tip_at = rl.GetMousePosition() }
+// Explains the control whose area was the last to pass `hovered`.
+tooltip :: proc(s: string) { ui.tip, ui.tip_at = s, ui.pointed }
 
 @(private="file")
 draw_tooltip :: proc() {
@@ -678,10 +682,13 @@ draw_tooltip :: proc() {
 	ui.tip_seen = now
 	if rl.IsMouseButtonDown(.LEFT) { ui.tip_since = now + 1 } // out of the way of a click or drag
 	if now - ui.tip_since < DELAY { return }
-	w := min(text_width(ui.tip, .Small) + 16, ui.width - 8)
-	r := rl.Rectangle{ui.tip_at.x + 14, ui.tip_at.y + 18, w, 26}
-	r.x = min(r.x, ui.width - 4 - r.width)
-	if r.y + r.height > ui.height { r.y = ui.tip_at.y - 32 }
+	w := min(math.ceil(text_width(ui.tip, .Small)) + 16, ui.width - 8) // rounding must not cut the text short
+	// Beside its control, never on it.
+	GAP, HEIGHT :: 7, 26
+	at := ui.tip_at
+	r := rl.Rectangle{at.x + (at.width - w) / 2, at.y + at.height + GAP, w, HEIGHT}
+	r.x = snap(clamp(r.x, 4, ui.width - 4 - w))
+	if r.y + r.height > ui.height - 4 { r.y = at.y - GAP - HEIGHT }
 	shadow(r, 6)
 	raised(r, theme.card, 6)
 	outline(r, theme.border, 6)
