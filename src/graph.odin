@@ -14,6 +14,7 @@ Q_ARROW_OFFSET :: 34 // pixels horizontally from the node
 
 Graph :: struct {
 	range_db:     f64,
+	range_shown:  f64, // on its way to range_db
 	drag_offset:  rl.Vector2,
 	dragging:     bool,
 	q_dragging:   bool,
@@ -47,11 +48,11 @@ graph_freq :: proc(plot: rl.Rectangle, x: f32) -> f64 {
 }
 
 graph_y :: proc(plot: rl.Rectangle, db: f64) -> f32 {
-	return plot.y + plot.height * f32(0.5 - db / (2 * app.graph.range_db))
+	return plot.y + plot.height * f32(0.5 - db / (2 * app.graph.range_shown))
 }
 
 graph_db :: proc(plot: rl.Rectangle, y: f32) -> f64 {
-	return (0.5 - f64((y - plot.y) / plot.height)) * 2 * app.graph.range_db
+	return (0.5 - f64((y - plot.y) / plot.height)) * 2 * app.graph.range_shown
 }
 
 // The kind of sound the result line describes: .Mid (the same in both channels) or .Side
@@ -148,6 +149,9 @@ glide_curve :: proc(d: ^Drawn_Curve, goal: []$T) -> []f32 {
 }
 
 graph :: proc(plot: rl.Rectangle) {
+	g := &app.graph
+	g.range_shown += (g.range_db - g.range_shown) * f64(glide_share())
+	if ui.still || abs(g.range_db - g.range_shown) < 0.02 { g.range_shown = g.range_db }
 	card := card_area(plot)
 	graph_input(plot, card)
 	draw_grid(plot)
@@ -416,13 +420,16 @@ draw_grid :: proc(plot: rl.Rectangle) {
 	for x := plot.x; x < plot.x + plot.width; x += 5 { rl.DrawRectangleRec({x, bottom, 1.4, 1.4}, theme.border) }
 
 	step := app.graph.range_db / 4
+	// During a zoom the lines of the new scale spread out or close in, and appear on the way.
+	near := f32(clamp(1 - 2 * abs(app.graph.range_shown / app.graph.range_db - 1), 0, 1))
 	for i in -4 ..= 4 {
 		db := f64(i) * step
 		y := graph_y(plot, db)
-		rl.DrawRectangleRec({plot.x - 5, y, plot.width + 5, 1.5 if i == 0 else 1}, theme.zero if i == 0 else theme.grid)
+		if y < plot.y - 1 || y > bottom + 1 { continue }
+		rl.DrawRectangleRec({plot.x - 5, y, plot.width + 5, 1.5 if i == 0 else 1}, theme.zero if i == 0 else fade(theme.grid, near))
 		if app.selected >= 0 && abs(y - selected.y) < 14 { continue }
 		label := "0" if i == 0 else fmt.tprintf("%s%v", "+" if db > 0 else "−", abs(db))
-		text({plot.x - 46, y - 10, 37, 20}, label, theme.muted, .Small, .Right)
+		text({plot.x - 46, y - 10, 37, 20}, label, fade(theme.muted, 1 if i == 0 else near), .Small, .Right)
 	}
 }
 
