@@ -252,13 +252,17 @@ loading, EQ starts with all plugins off the next time.
 
 **Phone remote**: turn it on under Settings > Phone, then scan the code with a phone on the same
 network. The page looks like EQ and follows its light or dark theme: volume, output, preset and switches first, then the
-listening mode, sleep timer and loudness under *More*. There is nothing to install. The code
-holds a key, and *New code* shuts out every phone that has the old one. Without
-HTTPS the connection is not encrypted, so use it on your own network only.
+listening mode, sleep timer and loudness under *More*. There is nothing to install.
+The address is below the code too, to type or copy.
 
-**If Safari does not open the page**, turn on *Use HTTPS* on the same page and scan the code again. EQ makes the
+The code pairs one phone, once, while the window with it is open. EQ and the phone then share a key of their own, which
+never crosses the network, and the phone stays paired; Safari may forget it when the page is not used for a while, so
+scan again then. *Paired phones* lists up to four, and *Remove* shuts one out. Every request is signed, but without HTTPS
+the connection is not encrypted, so use it on your own network only.
+
+**If Safari does not open the page**, turn on *Use HTTPS* on the same page and scan the code again, as Safari keeps the two apart. EQ makes the
 certificate itself, so Safari warns once: tap *Show Details*, then *visit this website*. If the page then says that
-the code is not valid, scan it once more. The key of the certificate stays in the Windows key store of your account.
+the code was used, scan the new one. The key of the certificate stays in the Windows key store of your account.
 
 <img src="docs/images/phone-remote.png" alt="The code for the phone" width="450">
 <img src="docs/images/phone-page.png" alt="The page on the phone" width="260">

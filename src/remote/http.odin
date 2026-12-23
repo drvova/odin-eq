@@ -6,7 +6,7 @@ import "core:strings"
 
 // As much of HTTP as the phone page needs: requests without a body.
 
-Http_Request :: struct { method, path, query, key: string } // all part of the data
+Http_Request :: struct { method, target, path, query, key: string } // all part of the data
 
 Http_Status :: enum { Incomplete, Ok, Bad }
 
@@ -20,6 +20,7 @@ http_parse :: proc(data: []byte) -> (request: Http_Request, status: Http_Status)
 	if first <= 0 || second <= first + 1 || !strings.has_prefix(line[second + 1:], "HTTP/1.") { return {}, .Bad }
 	request.method, request.path = line[:first], line[first + 1:second]
 	if request.path[0] != '/' { return {}, .Bad }
+	request.target = request.path
 	if mark := strings.index_byte(request.path, '?'); mark >= 0 { request.path, request.query = request.path[:mark], request.path[mark + 1:] }
 	for header in strings.split_lines_iterator(&head) {
 		colon := strings.index_byte(header, ':')
@@ -42,12 +43,4 @@ query_number :: proc(query, name: string) -> (value: f64, ok: bool) {
 	digits := query_value(query, name) or_return
 	value = strconv.parse_f64(digits) or_return
 	return value, !math.is_nan(value) && !math.is_inf(value)
-}
-
-// Takes the same time wherever the keys differ, so that it cannot be guessed piece by piece.
-key_matches :: proc(given, key: string) -> bool {
-	if len(given) != len(key) || key == "" { return false }
-	different: u8
-	for i in 0 ..< len(key) { different |= given[i] ~ key[i] }
-	return different == 0
 }

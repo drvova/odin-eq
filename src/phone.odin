@@ -13,19 +13,27 @@ import rl "vendor:raylib"
 import "audio"
 import "remote"
 
-// A page for phones on the same network. The code on the screen holds its address and a key,
-// without which EQ neither tells nor does anything. Everything runs on the main loop: the
+// A page for phones on the same network. The code on the screen holds its address and a secret
+// that pairs one phone, see remote/pair.odin; to others EQ neither tells nor does anything. Everything runs on the main loop: the
 // sockets never block, and Windows announces them to the window as it does for OSC.
 
 Phone :: struct {
 	on:     bool,
 	secure: bool, // over HTTPS, for browsers that refuse anything else
-	key:    string, // owned; "" until first turned on
+	paired: [dynamic]Paired,
+}
+
+Paired :: struct { // the strings are owned
+	id, name:   string,
+	key:        string, // in hexadecimal digits
+	counted:    remote.Counted `json:"-"`,
+	seen_until: f64 `json:"-"`, // it asked recently
 }
 
 PHONE_KEY :: "OdinEQ.Phone" // of the certificate, in the key store of Windows
 
 @(private="file") PHONE_PORT :: 9001
+@(private="file") MOST_PAIRED :: 4 // the list has room for these at the smallest window
 @(private="file") PAGE := #load("assets/remote.html", string)
 
 @(private="file")
@@ -48,12 +56,15 @@ phone: struct {
 	certified:  string, // owned; the address that `server` was opened or tried for
 	next_check: f64,
 	library_until: f64, // read the preset folder again after this
-	seen_until: f64, // a phone with the right key asked recently
+	code:       string, // owned; pairs one phone, "" unless the dialog shows it
+	session:    string, // owned; new whenever the port opens, so that no older request counts again
+	news:       string, // owned; shown in the dialog
+	news_until: f64,
 }
 
 phone_update :: proc() {
 	if !app.phone.on { phone_close(); return }
-	if app.phone.key == "" { new_key() }
+	if app.dialog != .Phone { set_string(&phone.code, "") } else if phone.code == "" { new_code() }
 	if !phone.tried { phone_open() }
 	if phone.socket == 0 { return }
 	if (app.dialog == .Phone || (app.phone.secure && phone.address == "")) && rl.GetTime() > phone.next_check {
@@ -82,7 +93,8 @@ phone_close :: proc() {
 	for visitor in phone.visitors { forget(visitor) }
 	clear(&phone.visitors)
 	if phone.socket != 0 { net.close(phone.socket) }
-	phone.socket, phone.tried, phone.seen_until = 0, false, 0
+	phone.socket, phone.tried = 0, false
+	set_string(&phone.code, "")
 	remote.tls_close(&phone.server)
 	set_string(&phone.certified, "")
 }
@@ -136,17 +148,64 @@ phone_open :: proc() {
 	if err != nil { warn("The phone remote could not start. Another app uses port %d.", PHONE_PORT); return }
 	if !notify(socket, FD_ACCEPT) { net.close(socket); warn("The phone remote could not start."); return }
 	phone.socket = socket
+	set_string(&phone.session, random_hex(8))
 }
 
 // 80 bits, without letters that look alike.
 @(private="file")
-new_key :: proc() {
+new_code :: proc() {
 	letters := "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 	random: [16]byte
 	crypto.rand_bytes(random[:])
 	for &b in random { b = letters[b % 32] }
-	set_string(&app.phone.key, string(random[:]))
-	phone.seen_until = 0
+	set_string(&phone.code, string(random[:]))
+}
+
+@(private="file")
+random_hex :: proc($BYTES: int) -> string {
+	random: [BYTES]byte
+	crypto.rand_bytes(random[:])
+	return remote.to_hex(random[:])
+}
+
+@(private="file")
+say :: proc(news: string) { set_string(&phone.news, news); phone.news_until = rl.GetTime() + 4 }
+
+// The phone has shown that it knows the code, which is used up by this.
+@(private="file")
+pair :: proc(v: ^Visitor, id, query: string) {
+	name := "Phone"
+	if encoded, ok := remote.query_value(query, "name"); ok {
+		given, decoded := net.percent_decode(encoded, context.temp_allocator)
+		plain := decoded && len(given) > 0 && len(given) <= 20
+		for ch in given { plain &&= ch == ' ' || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') }
+		if plain { name = given }
+	}
+	at := -1
+	for p, i in app.phone.paired { if p.id == id { at = i } }
+	if at < 0 && len(app.phone.paired) == MOST_PAIRED { answer(v, "409 Conflict", "text/plain", ""); return }
+	if at >= 0 { unpair(at) }
+	first := name
+	for number := 2; ; number += 1 {
+		taken := false
+		for p in app.phone.paired { taken ||= p.name == name }
+		if !taken { break }
+		name = fmt.tprintf("%s %d", first, number)
+	}
+	salt := random_hex(16)
+	key := remote.pair_key(phone.code, id, salt)
+	append(&app.phone.paired, Paired{id = strings.clone(id), name = strings.clone(name), key = remote.to_hex(key[:], context.allocator)})
+	set_string(&phone.code, "")
+	say(fmt.tprintf("%s is paired", name))
+	proof := remote.sign(key[:], "EQ") // tells the phone that this is the EQ which showed the code
+	answer(v, "200 OK", "application/json", fmt.tprintf(`{{"salt":"%s","proof":"%s"}}`, salt, remote.to_hex(proof[:])))
+}
+
+@(private="file")
+unpair :: proc(i: int) {
+	p := app.phone.paired[i]
+	delete(p.id); delete(p.name); delete(p.key)
+	ordered_remove(&app.phone.paired, i)
 }
 
 // The address of this PC on the network that leads out. Connecting a UDP socket sends
@@ -202,11 +261,29 @@ serve :: proc(v: ^Visitor) -> (waiting: bool) {
 		}
 	}
 	asks, acts := request.method == "GET" && request.path == "/state", request.method == "POST" && request.path == "/do"
-	switch {
-	case !asks && !acts: answer(v, "404 Not Found", "text/plain", ""); return false
-	case !remote.key_matches(request.key, app.phone.key): answer(v, "403 Forbidden", "text/plain", ""); return false
+	pairs := request.method == "POST" && request.path == "/pair"
+	if !asks && !acts && !pairs { answer(v, "404 Not Found", "text/plain", ""); return false }
+	signature, signed := remote.signature_parse(request.key)
+	if pairs {
+		if signed && len(signature.id) == 32 && phone.code != "" && remote.signature_fits(signature, transmute([]byte)phone.code, request) {
+			pair(v, signature.id, request.query)
+		} else {
+			answer(v, "403 Forbidden", "text/plain", "")
+		}
+		return false
 	}
-	phone.seen_until = rl.GetTime() + 5
+	asker: ^Paired
+	if signed { for &p in app.phone.paired { if p.id == signature.id { asker = &p } } }
+	key: remote.Pair_Key
+	if asker == nil || !remote.from_hex(key[:], asker.key) || !remote.signature_fits(signature, key[:], request) {
+		answer(v, "403 Forbidden", "text/plain", "")
+		return false
+	}
+	if signature.session != phone.session || !remote.count_once(&asker.counted, signature.count) {
+		answer(v, "401 Unauthorized", "application/json", fmt.tprintf(`{{"session":"%s","count":%d}}`, phone.session, remote.count_highest(asker.counted)))
+		return false
+	}
+	asker.seen_until = rl.GetTime() + 5
 	if acts && phone_act(request.query) { compile() } // see hot_keys_update
 	answer(v, "200 OK", "application/json", phone_state())
 	return false
@@ -294,7 +371,8 @@ phone_state :: proc() -> string {
 
 draw_phone_dialog :: proc(w, h: f32) {
 	CODE :: 200
-	r := dialog_frame("Phone remote", w, h, 520, 41 + 96 + CODE + 24 + 60)
+	ROW  :: 34
+	r := dialog_frame("Phone remote", w, h, 520, 41 + 96 + CODE + 60 + 60 + (42 + ROW * f32(len(app.phone.paired)) if len(app.phone.paired) > 0 else 0))
 	x, y := r.x + 20, r.y + 53
 	explain({x, y, r.width - 40, 30}, "Serves a page with the volume, outputs and switches to phones on your network")
 	toggle({"phone-on", 0}, {x, y, r.width - 40, 30}, &app.phone.on, "Allow phones on this network")
@@ -304,7 +382,7 @@ draw_phone_dialog :: proc(w, h: f32) {
 	y += 46
 	code := rl.Rectangle{snap(x), snap(y), CODE, CODE}
 	left, width := x + CODE + 22, r.width - CODE - 62
-	message := "Turn it on to get a code for your phone."
+	message := "Turn it on to pair a phone."
 	if app.phone.on && phone.tried {
 		switch {
 		case phone.socket == 0:   message = "Another app uses its port. Close that app, then turn this off and on."
@@ -313,23 +391,44 @@ draw_phone_dialog :: proc(w, h: f32) {
 		case:                     message = ""
 		}
 	}
-	if message != "" {
+	if message != "" || phone.code == "" {
 		sunken(code, 10)
 		text_wrapped({left, y, width, 22}, message, theme.muted)
 	} else {
-		url := fmt.tprintf("%s://%s:%d/#%s", "https" if app.phone.secure else "http", phone.address, PHONE_PORT, app.phone.key)
+		url := fmt.tprintf("%s://%s:%d/#%s", "https" if app.phone.secure else "http", phone.address, PHONE_PORT, phone.code)
 		draw_code(code, url)
-		text_wrapped({left, y, width, 22}, "Scan this with the camera of a phone on the same network.")
-		hint := "If Windows asks, allow EQ on private networks. Anyone with this code can control EQ."
-		if app.phone.secure { hint = "Safari warns once, as EQ made the certificate itself. Tap Show Details, then visit this website." }
+		text_wrapped({left, y, width, 22}, "Scan this with the camera of a phone on the same network to pair it.")
+		hint := "The code works once, while this window is open. The phone stays paired. If Windows asks, allow EQ on private networks."
+		if app.phone.secure { hint = "The code works once, while this window is open. Safari warns, as EQ made the certificate itself: tap Show Details, then visit this website." }
 		text_wrapped({left, y + 54, width, 19}, hint, theme.muted, .Small)
-		seen := rl.GetTime() < phone.seen_until
-		lamp({left + 5, y + 143}, theme.good if seen else theme.faint, seen)
-		text({left + 18, y + 132, width - 18, 22}, "A phone is connected" if seen else "No phone is connected", theme.text if seen else theme.muted, .Small)
-		area := rl.Rectangle{left, y + CODE - 34, 110, 34}
-		explain(area, "Makes a new code. Phones with the old one can no longer control EQ")
-		if button({"phone-key", 0}, area, "New code") { new_key() }
+		field := rl.Rectangle{x, y + CODE + 14, r.width - 40 - 88, 34}
+		explain(field, "The address in the code, to type or send to a phone. It works once, like the code")
+		sunken(field, 7)
+		text_fitted(inset(field, 12, 0), url, theme.text, .Small)
+		if button({"phone-copy", 0}, {field.x + field.width + 8, field.y, 80, 34}, "Copy") {
+			rl.SetClipboardText(strings.clone_to_cstring(url, context.temp_allocator))
+			say("Copied. It pairs one phone.")
+		}
 	}
+	if len(app.phone.paired) > 0 {
+		top := y + CODE + 60
+		text({x, top, 200, 26}, "Paired phones", theme.muted, .Small)
+		rule_y := top + 30
+		rl.DrawRectangleRec({x, snap(rule_y), r.width - 40, 1}, theme.border)
+		remove := -1
+		for p, i in app.phone.paired {
+			row := rl.Rectangle{x, rule_y + 8 + f32(i) * ROW, r.width - 40, ROW - 4}
+			seen := rl.GetTime() < p.seen_until
+			lamp({x + 5, row.y + row.height / 2}, theme.good if seen else theme.faint, seen)
+			text({x + 20, row.y, 220, row.height}, p.name)
+			text({x + 240, row.y, 130, row.height}, "Connected" if seen else "Not connected", theme.muted, .Small)
+			area := rl.Rectangle{row.x + row.width - 80, row.y + 1, 80, row.height - 2}
+			explain(area, "It can no longer control EQ until it is paired again")
+			if button({"phone-remove", i}, area, "Remove") { remove = i }
+		}
+		if remove >= 0 { unpair(remove) }
+	}
+	if rl.GetTime() < phone.news_until { text({x, r.y + r.height - 52, 320, 36}, phone.news, theme.good, .Small) }
 	if primary_button({"phone-close", 0}, {r.x + r.width - 140, r.y + r.height - 52, 120, 36}, "Done") { app.dialog = .None }
 }
 

@@ -1,6 +1,7 @@
 package remote
 
 import "core:math/rand"
+import "core:strings"
 import "core:testing"
 
 @(test)
@@ -73,7 +74,7 @@ osc_survives_broken_packets :: proc(t: ^testing.T) {
 http_requests_are_read :: proc(t: ^testing.T) {
 	whole := "POST /do?action=volume&db=-12.5 HTTP/1.1\r\nHost: x\r\nx-key: ABC\r\n\r\n"
 	r, status := http_parse(transmute([]byte)whole)
-	testing.expect(t, status == .Ok && r == {"POST", "/do", "action=volume&db=-12.5", "ABC"})
+	testing.expect(t, status == .Ok && r == {"POST", "/do?action=volume&db=-12.5", "/do", "action=volume&db=-12.5", "ABC"})
 	db, ok := query_number(r.query, "db")
 	testing.expect(t, ok && db == -12.5)
 	for bad in ([]string{"a=nan", "a=inf", "a=", "b=1", ""}) {
@@ -84,7 +85,6 @@ http_requests_are_read :: proc(t: ^testing.T) {
 		_, status = http_parse(transmute([]byte)whole[:i])
 		testing.expect_value(t, status, Http_Status.Incomplete)
 	}
-	testing.expect(t, key_matches("ABC", "ABC") && !key_matches("ABD", "ABC") && !key_matches("AB", "ABC") && !key_matches("", ""))
 }
 
 @(test)
@@ -126,4 +126,36 @@ a_certificate_belongs_to_one_address_and_key :: proc(t: ^testing.T) {
 	key_delete(KEY)
 	_, ok = tls_open(der, KEY)
 	testing.expect(t, !ok)
+}
+
+@(test)
+only_the_right_key_signs_a_request :: proc(t: ^testing.T) {
+	key := pair_key("CODE", "phone", "salt")
+	testing.expect(t, key != pair_key("CODE", "phone", "other") && key != pair_key("CODF", "phone", "salt") && key != pair_key("CODE", "other", "salt"))
+	request := Http_Request{method = "POST", target = "/do?action=mute"}
+	sum := sign(key[:], "POST /do?action=mute abc 7")
+	s, ok := signature_parse(strings.concatenate({"phone.abc.7.", to_hex(sum[:])}, context.temp_allocator))
+	testing.expect(t, ok && s.id == "phone" && s.session == "abc" && s.count == 7 && signature_fits(s, key[:], request))
+	changed := s
+	changed.count = 8
+	testing.expect(t, !signature_fits(changed, key[:], request))
+	changed = s
+	changed.session = "abd"
+	testing.expect(t, !signature_fits(changed, key[:], request))
+	testing.expect(t, !signature_fits(s, key[:], {method = "POST", target = "/do?action=power"}))
+	other := pair_key("CODE", "phone", "other")
+	testing.expect(t, !signature_fits(s, other[:], request))
+	for bad in ([]string{"", "a.b.1", "a.b.1.00", "a.b.x.", "...", "a.b.-1."}) {
+		_, ok = signature_parse(bad)
+		testing.expectf(t, !ok, "%s", bad)
+	}
+}
+
+@(test)
+a_request_counts_once :: proc(t: ^testing.T) {
+	c: Counted
+	testing.expect(t, count_once(&c, 100) && !count_once(&c, 100) && count_once(&c, 102) && count_once(&c, 101) && !count_once(&c, 101))
+	for i in 200 ..< 300 { testing.expect(t, count_once(&c, i64(i))) }
+	for i in 0 ..< 300 { testing.expectf(t, !count_once(&c, i64(i)), "%d", i) }
+	testing.expect(t, count_highest(c) == 299)
 }

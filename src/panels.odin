@@ -183,8 +183,11 @@ unload_target :: proc() {
 // ---- Graph toolbar ----
 
 graph_header :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
-	mid := r.y + 27
-	y, h := mid - 15, f32(30)
+	// One grid for the whole row. Its sizes are whole pixels, or equal gaps would come out unequal.
+	h, gap, apart := snap(30), snap(4), snap(12)
+	y := snap(r.y + 12)
+	mid := y + h / 2
+	step := h + gap
 
 	// Editing channel, in two groups: physical sides, then the mid/side pair.
 	channel_group :: proc(r: rl.Rectangle, index: int, channels: []dsp.Channel, labels: []string) {
@@ -192,80 +195,84 @@ graph_header :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 		for c, i in channels { if c == app.channel { selected = i } }
 		if segmented({"editor-ch", index}, r, &selected, labels) { app.channel = channels[selected] }
 	}
-	x := r.x + 21
-	explain({x, y, 130, h}, "Edit the left channel, both or the right")
-	channel_group({x, y, 130, h}, 0, {.Left, .Both, .Right}, {"L", "Linked", "R"})
-	rl.DrawRectangleRec({x + 132, mid, 5, 1}, theme.border)
+	x := snap(r.x + 21)
+	sides, pair := snap(130), snap(102)
+	explain({x, y, sides, h}, "Edit the left channel, both or the right")
+	channel_group({x, y, sides, h}, 0, {.Left, .Both, .Right}, {"L", "Linked", "R"})
+	x += sides + gap
 	one_side := app.channel == .Left || app.channel == .Right
 	both := shown(.Other_Channel)
 	tip := "Hide the other channel's curves" if both else "Show the other channel's curves too"
-	if icon_button({"other-channel", 0}, {x + 138, mid - 12, 24, 24}, .Eye if both else .Eye_Off, tip, enabled = one_side, size = 15) { app.hidden ~= {.Other_Channel} }
-	rl.DrawRectangleRec({x + 163, mid, 5, 1}, theme.border)
-	explain({x + 170, y, 102, h}, "Edit what both channels share (Mid) or where they differ (Side)")
-	channel_group({x + 170, y, 102, h}, 1, {.Mid, .Side}, {"Mid", "Side"})
-	x += 285
-	if icon_button({"undo", 0}, {x, mid - 14, 28, 28}, .Undo, "Undo (Ctrl+Z)", enabled = app.cursor > 0) { undo() }
-	x += 35
-	if icon_button({"redo", 0}, {x, mid - 14, 28, 28}, .Redo, "Redo (Ctrl+Y)", enabled = app.cursor + 1 < len(app.history)) { redo() }
-	x += 35
+	if icon_button({"other-channel", 0}, {x, y, h, h}, .Eye if both else .Eye_Off, tip, enabled = one_side) { app.hidden ~= {.Other_Channel} }
+	x += step
+	explain({x, y, pair, h}, "Edit what both channels share (Mid) or where they differ (Side)")
+	channel_group({x, y, pair, h}, 1, {.Mid, .Side}, {"Mid", "Side"})
+	x += pair + apart
+	if icon_button({"undo", 0}, {x, y, h, h}, .Undo, "Undo (Ctrl+Z)", enabled = app.cursor > 0) { undo() }
+	x += step
+	if icon_button({"redo", 0}, {x, y, h, h}, .Redo, "Redo (Ctrl+Y)", enabled = app.cursor + 1 < len(app.history)) { redo() }
+	x += step
 	marked := 0
 	for i in 0 ..< app.eq.count { if app.multi[i] { marked += 1 } }
 	tip = fmt.tprintf("Delete %d selected (Del)", marked) if marked > 1 else "Delete band (Del)"
-	if icon_button({"group-delete", 0}, {x, mid - 14, 28, 28}, .Trash, tip, enabled = marked > 0) { delete_selection() }
-	x += 40
+	if icon_button({"group-delete", 0}, {x, y, h, h}, .Trash, tip, enabled = marked > 0) { delete_selection() }
+	x += h
 
 	// View controls, right-aligned with the plot.
-	right := plot.x + plot.width + 8
-	lit_key({"list", 0}, {right - 28, mid - 14, 28, 28}, !app.list_hidden)
-	if icon_button({"list", 0}, {right - 28, mid - 14, 28, 28}, .List, "Show or hide the band list", theme.muted if app.list_hidden else theme.accent) {
-		app.list_hidden = !app.list_hidden
+	view_button :: proc(id: Id, cell: rl.Rectangle, on: bool, tip: string) -> (pressed: bool, ink: rl.Color) {
+		rim := snap(1.5) // the dark seat around a key, so that it ends level with the wells beside it
+		lit_key(id, inset(cell, rim, rim), on)
+		if highlight(id, cell) { tooltip(tip) }
+		return clicked(id, cell), theme.accent if on else theme.muted
 	}
-	right -= 40
-	rule(right, mid - 9, mid + 9)
-	right -= 92
+	right := snap(plot.x + plot.width + 8) - h
+	pressed, ink := view_button({"list", 0}, {right, y, h, h}, !app.list_hidden, "Show or hide the band list")
+	if pressed { app.list_hidden = !app.list_hidden }
+	icon({right + h / 2, mid}, .List, ink)
+	rule(right - apart / 2, mid - 9, mid + 9)
+
+	width := snap(84)
+	right -= apart + width
 	@(static, rodata) ranges := []f64{6, 12, 20, 24}
 	labels := make([]string, len(ranges), context.temp_allocator)
 	for v, i in ranges { labels[i] = fmt.tprintf("±%.0f dB", v) }
-	explain({right, y, 84, h}, "How many dB the graph shows")
-	if choice, _ := dropdown({"range", 0}, {right, y, 84, h}, fmt.tprintf("±%.0f dB", app.graph.range_db), labels, boxed = true); choice >= 0 {
+	explain({right, y, width, h}, "How many dB the graph shows")
+	if choice, _ := dropdown({"range", 0}, {right, y, width, h}, fmt.tprintf("±%.0f dB", app.graph.range_db), labels, boxed = true); choice >= 0 {
 		app.graph.range_db = ranges[choice]
 	}
-	right -= 36
-	lit_key({"all-curves", 0}, {right, mid - 14, 28, 28}, app.graph.all_curves)
-	if icon_button({"all-curves", 0}, {right, mid - 14, 28, 28}, .Curves, "Show each band's curve", theme.accent if app.graph.all_curves else theme.muted) {
-		app.graph.all_curves = !app.graph.all_curves
-	}
-	right -= 34
-	bars := rl.Rectangle{right, mid - 14, 28, 28}
-	lit_key({"spectrum", 0}, bars, app.spectrum)
-	if highlight({"spectrum", 0}, bars) { tooltip("Show the spectrum of what is playing") }
-	if clicked({"spectrum", 0}, bars) { app.spectrum = !app.spectrum }
-	for height, i in ([4]f32{6, 13, 9, 15}) {
-		rl.DrawRectangleRec({bars.x + 7 + f32(i) * 4, mid + 7 - height, 2, height}, theme.accent if app.spectrum else theme.muted)
+
+	right -= step
+	pressed, ink = view_button({"all-curves", 0}, {right, y, h, h}, app.graph.all_curves, "Show each band's curve")
+	if pressed { app.graph.all_curves = !app.graph.all_curves }
+	icon({right + h / 2, mid}, .Curves, ink)
+
+	right -= step
+	pressed, ink = view_button({"spectrum", 0}, {right, y, h, h}, app.spectrum, "Show the spectrum of what is playing")
+	if pressed { app.spectrum = !app.spectrum }
+	for height, i in ([4]f32{6, 13, 9, 14}) {
+		rl.DrawRectangleRec(on_pixels({right + h / 2 - 7 + f32(i) * 4, mid + 7 - height, 2, height}), ink)
 	}
 
-	right -= 34
-	open := rl.Rectangle{right, mid - 14, 28, 28}
-	lit_key({"meters", 0}, open, app.meters_open)
-	if highlight({"meters", 0}, open) { tooltip("Stereo image and history (G)") }
-	if clicked({"meters", 0}, open) { toggle_meters() }
-	centre, ink := rl.Vector2{right + 14, mid}, theme.accent if app.meters_open else theme.muted
-	rl.DrawPolyLinesEx(centre, 4, 9, 0, 1.5, ink)
-	rl.DrawLineEx(centre - {1.5, 4}, centre + {1.5, 4}, 1.5, ink)
+	right -= step
+	pressed, ink = view_button({"meters", 0}, {right, y, h, h}, app.meters_open, "Stereo image and history (G)")
+	if pressed { toggle_meters() }
+	centre := rl.Vector2{right + h / 2, mid}
+	rl.DrawPolyLinesEx(centre, 4, 8, 0, 1.5, ink)
+	rl.DrawLineEx(centre - {1.5, 3.5}, centre + {1.5, 3.5}, 1.5, ink)
 
-	right -= 34
+	right -= step
 	recording := audio.recording(app.engine)
-	key_area := rl.Rectangle{right, mid - 14, 28, 28}
-	if highlight({"record", 0}, key_area) { tooltip(fmt.tprintf("Stop recording (R). %s so far", format_length(audio.recording_seconds(app.engine))) if recording else "Record what plays, after EQ and before the volume (R)") }
-	if clicked({"record", 0}, key_area) { toggle_recording() }
-	rl.DrawCircleV({right + 14, mid}, 5, theme.danger if recording else theme.muted)
-	if recording { rl.DrawRing({right + 14, mid}, 7.5, 9, 0, 360, 32, theme.danger) }
+	tip = fmt.tprintf("Stop recording (R). %s so far", format_length(audio.recording_seconds(app.engine))) if recording else "Record what plays, after EQ and before the volume (R)"
+	pressed, _ = view_button({"record", 0}, {right, y, h, h}, false, tip)
+	if pressed { toggle_recording() }
+	rl.DrawCircleV({right + h / 2, mid}, 5, theme.danger if recording else theme.muted)
+	if recording { rl.DrawRing({right + h / 2, mid}, 7.5, 9, 0, 360, 32, theme.danger) }
 
-	// Target, centred in the space between.
+	// Target, over the middle of the graph unless the window is too narrow for that.
 	loaded := app.target != nil
 	label := filepath.stem(app.target_path) if loaded else "Choose target"
-	w := min(text_width(label) + (56 if loaded else 42), right - x - 16)
-	t := rl.Rectangle{(x + right - w) / 2, y, w, h}
+	w := min(text_width(label) + (56 if loaded else 42), right - x - 2 * apart)
+	t := rl.Rectangle{clamp(plot.x + (plot.width - w) / 2, x + apart, right - apart - w), y, w, h}
 	clear := rl.Rectangle{t.x + w - 25, mid - 11, 22, 22}
 	hot := !(loaded && hovered(clear)) && (hovered(t) || ui.active == Id{"target", 0})
 	warm := warmth({"target", 0}, hot)
@@ -407,7 +414,7 @@ band_list :: proc(r: rl.Rectangle) {
 	explain(add, "Add a band. A double-click on the graph adds one there")
 	if clicked({"add", 0}, add) { add_band(1000, 0) }
 
-	sort := rl.Rectangle{add.x - 32, add.y + 1, 28, 28}
+	sort := rl.Rectangle{add.x - 36, add.y, 30, 30}
 	sortable := app.eq.count > 1
 	if sortable {
 		if highlight({"sort", 0}, sort) { tooltip("Sort by frequency") }
@@ -415,19 +422,19 @@ band_list :: proc(r: rl.Rectangle) {
 	}
 	arrows := theme.muted if sortable else fade(theme.faint, 0.45)
 	for side in ([2]f32{-1, 1}) {
-		centre := rl.Vector2{sort.x + 14 + side * 3.5, sort.y + 14}
+		centre := rl.Vector2{sort.x + 15 + side * 3.5, sort.y + 15}
 		rl.DrawLineEx(centre - {0, 6}, centre + {0, 6}, 1.5, arrows)
 		for wing in ([2]f32{-3, 3}) { rl.DrawLineEx(centre + {0, side * 6}, centre + {wing, side * 3}, 1.5, arrows) }
 	}
 
-	lock := rl.Rectangle{sort.x - 30, add.y + 1, 28, 28}
+	lock := rl.Rectangle{sort.x - 34, add.y, 30, 30}
 	lit_key({"lock", 0}, lock, app.locked)
 	if highlight({"lock", 0}, lock) { tooltip("Unlock the bands" if app.locked else "Lock the bands against changes by mouse") }
 	if clicked({"lock", 0}, lock) { app.locked = !app.locked }
 	tint := theme.accent if app.locked else theme.muted
-	hinge := rl.Vector2{lock.x + (14 if app.locked else 18), lock.y + 12}
+	hinge := rl.Vector2{lock.x + (15 if app.locked else 19), lock.y + 13}
 	rl.DrawRing(hinge, 3, 4.5, 180, 360, 16, tint)
-	rounded({lock.x + 8, lock.y + 13, 12, 8}, tint, 1.5)
+	rounded({lock.x + 9, lock.y + 14, 12, 8}, tint, 1.5)
 
 	list := rl.Rectangle{r.x + 1, r.y + 77, r.width - 12, r.height - 77}
 	if app.eq.count == 0 {

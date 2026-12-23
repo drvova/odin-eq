@@ -521,7 +521,6 @@ icon :: proc(centre: rl.Vector2, i: Icon, color: rl.Color, size: f32 = ICON_PX) 
 }
 
 // Edges on whole screen pixels, so that a fill and its border meet exactly at any scaling.
-@(private="file")
 on_pixels :: proc(r: rl.Rectangle) -> rl.Rectangle {
 	x, y := snap(r.x), snap(r.y)
 	return {x, y, snap(r.x + r.width) - x, snap(r.y + r.height) - y}
