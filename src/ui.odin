@@ -1198,12 +1198,14 @@ dialog_frame :: proc(title: string, w, h, cw, ch: f32) -> rl.Rectangle {
 draw_crossfeed_dialog :: proc(w, h: f32) {
 	r := dialog_frame("Crossfeed", w, h, 500, 278)
 	y := r.y + 50
+	explain({r.x + 20, y, r.width - 40, 30}, "Lets each ear hear a little of the other side, as with speakers")
 	toggle({"cf-on", 0}, {r.x + 20, y, r.width - 40, 30}, &app.monitor.crossfeed, "Enable crossfeed")
 	y += 44
 	presets := []string{"Jan Meier", "Chu Moy", "Custom"}
 	selected := 2
 	if abs(app.monitor.cutoff_hz - 650) < 1 && abs(app.monitor.feed_db + 9.5) < 0.1 { selected = 0 }
 	if abs(app.monitor.cutoff_hz - 700) < 1 && abs(app.monitor.feed_db + 6) < 0.1 { selected = 1 }
+	explain({r.x + 20, y, r.width - 40, 36}, "Two ready-made settings, or your own values below")
 	if segmented({"cf-preset", 0}, {r.x + 20, y, r.width - 40, 36}, &selected, presets) {
 		switch selected {
 		case 0: app.monitor.cutoff_hz, app.monitor.feed_db = 650, -9.5
@@ -1211,8 +1213,10 @@ draw_crossfeed_dialog :: proc(w, h: f32) {
 		}
 	}
 	y += 56
+	explain({r.x + 20, y, 220, 54}, "Below this the two sides blend, above it they stay apart")
 	text({r.x + 20, y, 200, 18}, "Cutoff", theme.muted, .Small)
 	if number_field({"cf-cutoff", 0}, {r.x + 20, y + 20, 220, 34}, &app.monitor.cutoff_hz, 300, 2000, .Hertz) {}
+	explain({r.x + 260, y, 220, 54}, "How loud the other side is beside the ear's own. Closer to 0 blends more")
 	text({r.x + 260, y, 200, 18}, "Opposite / direct", theme.muted, .Small)
 	if number_field({"cf-feed", 0}, {r.x + 260, y + 20, 220, 34}, &app.monitor.feed_db, -15, -1, .Decibels) {}
 	if primary_button({"cf-close", 0}, {r.x + r.width - 140, r.y + r.height - 52, 120, 36}, "Done") { app.dialog = .None }
@@ -1241,6 +1245,7 @@ draw_settings_dialog :: proc(w, h: f32) {
 	y += 28
 	text({x, y, width, 18}, "Bypasses the Windows mixer. Other apps cannot use the device.", theme.muted, .Small)
 	y += 32
+	explain({x, y, width, 32}, "A longer filter cuts off more sharply but delays the sound more")
 	text({x, y, 140, 32}, "Upsampling filter")
 	names := filter_labels()
 	if choice, _ := dropdown({"filter", 0}, {x + 140, y, width - 140, 32}, names[int(app.output_config.filter)], names, boxed = true); choice >= 0 {
@@ -1257,13 +1262,16 @@ draw_settings_dialog :: proc(w, h: f32) {
 	y += 28
 	section({x, y, width, 28}, "Sound")
 	y += 32
+	explain({x, y, width, 30}, "Plays the same mix of left and right in both ears")
 	toggle({"mono", 0}, {x, y, width, 30}, &app.monitor.mono, "Mono")
 	y += 36
+	explain({x, y, width, 30}, "Turns the waveform of both channels upside down, at the same level")
 	toggle({"invert", 0}, {x, y, width, 30}, &app.monitor.invert, "Invert polarity")
 	y += 34
 	section({x, y, width, 28}, "Export")
 	y += 32
 	headroom := !app.export_without_headroom
+	explain({x, y, width, 30}, "On: saved presets are turned down as far as Auto and AHR do now. Off: only by your trim")
 	if toggle({"export-headroom", 0}, {x, y, width, 30}, &headroom, "Include Auto and AHR in exported preamp") { app.export_without_headroom = !headroom }
 	y = r.y + r.height - 52
 	if button({"settings-crossfeed", 0}, {x, y, 120, 36}, "Crossfeed…") { app.dialog = .Crossfeed }

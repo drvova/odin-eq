@@ -62,6 +62,7 @@ draw_engine_dialog :: proc(w, h: f32) {
 	}
 
 	y = r.y + r.height - 52
+	explain({r.x + 20, y, 140, 36}, "Looks for the devices again, then starts")
 	if button({"engine-restart", 0}, {r.x + 20, y, 140, 36}, "Restart engine" if audio_wanted() else "Start engine") {
 		app.dialog = .None
 		stop_audio()
@@ -88,7 +89,10 @@ draw_stereo_import_dialog :: proc(w, h: f32) {
 		if button({"import-side", side}, {r.x + 80, y, 110, 34}, "Choose…") {
 			choose_import_path(side)
 		}
-		text_fitted({r.x + 204, y, r.width - 224, 34}, filepath.base(path) if path != "" else "No file", theme.text if path != "" else theme.muted, .Small)
+		file := filepath.base(path) if path != "" else "No file"
+		area := rl.Rectangle{r.x + 204, y, r.width - 224, 34}
+		text_fitted(area, file, theme.text if path != "" else theme.muted, .Small)
+		if text_width(file, .Small) > area.width { explain(area, file) }
 		y += 46
 	}
 	y = r.y + r.height - 52
@@ -109,6 +113,7 @@ draw_auto_eq_dialog :: proc(w, h: f32) {
 
 	inner.y = y
 	mode := 1 if app.fit_precise else 0
+	explain(inner, "Bands: filters you can edit. Precise: one filter that follows the measurement closely")
 	if segmented({"fit-type", 0}, inner, &mode, {"Bands", "Precise (convolution)"}) { app.fit_precise = mode == 1 }
 	y += 50
 
@@ -125,8 +130,10 @@ draw_auto_eq_dialog :: proc(w, h: f32) {
 	text({inner.x, y, inner.width, 20}, effect, theme.muted, .Small)
 	y += 32
 
+	explain({inner.x, y, 210, 54}, "Only for Bands" if app.fit_precise else "The most bands Auto-EQ may add")
 	text({inner.x, y, 200, 18}, "Max bands" if app.right == nil else "Max bands per channel", theme.muted, .Small)
 	number_field({"fit-bands", 0}, {inner.x, y + 20, 210, 34}, &app.fit_bands, 1, 20, .Count, enabled = !app.fit_precise)
+	explain({inner.x + 230, y, 210, 54}, "The most Auto-EQ may boost or cut at any frequency")
 	text({inner.x + 230, y, 200, 18}, "Max correction (±dB)", theme.muted, .Small)
 	number_field({"fit-limit", 0}, {inner.x + 230, y + 20, 210, 34}, &app.fit_limit, 1, 18, .Decibels)
 	y = r.y + r.height - 78
@@ -179,6 +186,7 @@ draw_setup_dialog :: proc(w, h: f32) {
 	names := make([]string, len(app.engine.devices), context.temp_allocator)
 	for d, i in app.engine.devices { names[i] = d.name }
 	for label, i in ([2]string{"Unused output", "Your headphones"}) {
+		explain({r.x + 20, y, r.width - 40, 34}, "An output you do not listen to, such as a virtual cable" if i == 0 else "The output you listen to")
 		text({r.x + 20, y, 130, 34}, label)
 		choice, _ := dropdown({"setup", i}, {r.x + 160, y, r.width - 180, 34}, app.setup[i] if app.setup[i] != "" else "Choose…", names, boxed = true)
 		if choice >= 0 && choice < len(names) { set_string(&app.setup[i], names[choice]) }
@@ -270,7 +278,9 @@ draw_shortcuts_dialog :: proc(w, h: f32) {
 
 draw_replace_wav_dialog :: proc(w, h: f32) {
 	r := dialog_frame("Replace existing files?", w, h, 460, 174)
-	text_fitted({r.x + 20, r.y + 50, r.width - 40, 22}, filepath.base(app.wav_base))
+	name, area := filepath.base(app.wav_base), rl.Rectangle{r.x + 20, r.y + 50, r.width - 40, 22}
+	text_fitted(area, name)
+	if text_width(name) > area.width { explain(area, name) }
 	_, existing := precise_names(app.wav_base)
 	message := fmt.tprintf("%s with this name already exist%s.", counted(existing, "WAV file"), "s" if existing == 1 else "")
 	text({r.x + 20, r.y + 74, r.width - 40, 20}, message, theme.muted, .Small)
