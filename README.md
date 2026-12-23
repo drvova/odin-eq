@@ -153,7 +153,7 @@ Requires Odin and the Visual Studio 2022 C++ build tools.
 - `src/audio`: capture, clock correction, shared and exclusive output, tone generator.
 - `driver`: the optional virtual output device (C++, Windows Driver Kit).
 - `src`: application state and interface (raylib).
-- `src/assets`: Instrument Sans (OFL) and Lucide icons (ISC), built into the exe.
+- `src/assets`: Instrument Sans (OFL), Lucide icons (ISC) and the program's icon, built into the exe.
 
 ## Limits
 

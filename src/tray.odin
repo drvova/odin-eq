@@ -27,7 +27,20 @@ Tray :: struct {
 
 @(private="file") tray: Tray
 
+// Lets menus follow the dark setting of Windows. Windows has no documented call for it;
+// where this one is missing, menus stay light.
+@(private="file")
+allow_dark_menus :: proc() {
+	SET_PREFERRED_APP_MODE := uintptr(135) // exported by number only
+	ALLOW_DARK :: 1
+	library := win.LoadLibraryExW("uxtheme.dll", nil, {.LOAD_LIBRARY_SEARCH_SYSTEM32})
+	if library == nil { return }
+	set_mode := cast(proc "system" (mode: i32) -> i32)win.GetProcAddress(library, transmute(cstring)SET_PREFERRED_APP_MODE)
+	if set_mode != nil { set_mode(ALLOW_DARK) }
+}
+
 tray_init :: proc() {
+	allow_dark_menus()
 	window := win.HWND(rl.GetWindowHandle())
 	tray.taskbar_created = win.RegisterWindowMessageW("TaskbarCreated")
 	tray.icon = {
@@ -36,7 +49,7 @@ tray_init :: proc() {
 		uID              = 1,
 		uFlags           = win.NIF_MESSAGE | win.NIF_ICON | win.NIF_TIP,
 		uCallbackMessage = TRAY_MESSAGE,
-		hIcon            = logo_icon(win.GetSystemMetricsForDpi(win.SM_CXSMICON, win.GetDpiForWindow(window))),
+		hIcon            = window_icon(window, win.SM_CXSMICON),
 	}
 	copy(tray.icon.szTip[:], win.utf8_to_utf16("Odin EQ", context.temp_allocator))
 	win.SetWindowSubclass(window, tray_window_proc, 1, 0)

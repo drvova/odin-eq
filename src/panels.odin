@@ -152,6 +152,18 @@ top_bar :: proc(r: rl.Rectangle) {
 }
 
 @(private="file")
+draw_logo :: proc(r: rl.Rectangle) {
+	points: [25]rl.Vector2
+	for &p, i in points {
+		t := f32(i) / (len(points) - 1)
+		level := 0.95 * math.exp(-math.pow((t - 0.68) * 7, 2)) - 0.75 * math.exp(-math.pow((t - 0.3) * 5.5, 2))
+		p = {r.x + t * r.width, r.y + r.height * (0.5 - level * 0.5)}
+		if i > 0 { fill_between(points[i - 1], p, r.y + r.height * 0.5, theme.accent_fill, 0.45, 0.45) }
+	}
+	rl.DrawSplineLinear(raw_data(points[:]), len(points), 2.2, theme.accent_fill)
+}
+
+@(private="file")
 draw_response_thumbnail :: proc(r: rl.Rectangle) {
 	points: [24]rl.Vector2
 	for &p, i in points {

@@ -18,8 +18,8 @@ if defined VCVARS call "%VCVARS%" >nul 2>nul
 :ready
 if not exist build mkdir build
 if "%~1"=="test" goto :test
-if "%~1"=="debug" "%ODIN%" build src -out:build\eq-debug.exe -debug -vet -strict-style & exit /b
-"%ODIN%" build src -out:build\eq.exe -o:speed -subsystem:windows -vet -strict-style || exit /b 1
+if "%~1"=="debug" "%ODIN%" build src -out:build\eq-debug.exe -resource:src\eq.rc -debug -vet -strict-style & exit /b
+"%ODIN%" build src -out:build\eq.exe -resource:src\eq.rc -o:speed -subsystem:windows -vet -strict-style || exit /b 1
 if "%~1"=="run" start "" build\eq.exe
 exit /b 0
 

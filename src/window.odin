@@ -18,9 +18,8 @@ handle :: proc() -> win.HWND { return win.HWND(rl.GetWindowHandle()) }
 window_init_frame :: proc() {
 	hwnd := handle()
 	original_proc = transmute(win.WNDPROC)win.SetWindowLongPtrW(hwnd, win.GWLP_WNDPROC, transmute(win.LONG_PTR)win.WNDPROC(frame_proc))
-	dpi := win.GetDpiForWindow(hwnd)
 	for metric, kind in ([2]i32{win.SM_CXSMICON, win.SM_CXICON}) { // the title bar's, then the taskbar's
-		win.SendMessageW(hwnd, win.WM_SETICON, win.WPARAM(kind), win.LPARAM(uintptr(logo_icon(win.GetSystemMetricsForDpi(metric, dpi)))))
+		win.SendMessageW(hwnd, win.WM_SETICON, win.WPARAM(kind), win.LPARAM(uintptr(window_icon(hwnd, metric))))
 	}
 	margins := win.MARGINS{0, 0, 1, 0} // a non-empty frame keeps the window shadow
 	win.DwmExtendFrameIntoClientArea(hwnd, &margins)
@@ -32,6 +31,13 @@ window_init_frame :: proc() {
 		win.SetWindowPos(hwnd, nil, (area.left + area.right - width) / 2, (area.top + area.bottom - height) / 2, width, height, win.SWP_NOZORDER | win.SWP_NOACTIVATE)
 	}
 	win.SetWindowPos(hwnd, nil, 0, 0, 0, 0, win.SWP_FRAMECHANGED | win.SWP_NOMOVE | win.SWP_NOSIZE | win.SWP_NOZORDER | win.SWP_NOACTIVATE)
+}
+
+// The program's icon from eq.rc, at the size `metric` has on the window's screen.
+window_icon :: proc(hwnd: win.HWND, metric: i32) -> win.HICON {
+	size := win.GetSystemMetricsForDpi(metric, win.GetDpiForWindow(hwnd))
+	instance := win.HINSTANCE(win.GetModuleHandleW(nil))
+	return win.HICON(win.LoadImageW(instance, cstring16(win.MAKEINTRESOURCEW(1)), win.IMAGE_ICON, size, size, win.LR_DEFAULTCOLOR))
 }
 
 // The window's screen without the taskbar.
