@@ -12,7 +12,7 @@ import "audio"
 import "dsp"
 import "remote"
 
-Dialog :: enum { None, Auto_EQ, Crossfeed, Engine, Settings, Stereo_Import, Setup, Shortcuts, Replace_WAV, Mixer, Hot_Keys, Phone, Plugins, App_Presets, Blind, Headphones, Balance, Licences }
+Dialog :: enum { None, Auto_EQ, Crossfeed, Engine, Settings, Stereo_Import, Setup, Shortcuts, Replace_WAV, Mixer, Hot_Keys, Phone, Plugins, App_Presets, Blind, Headphones, Balance, About }
 
 // A convolution filter, loaded from a file or made by Auto-EQ.
 Filter :: struct {

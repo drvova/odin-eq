@@ -10,7 +10,7 @@ This licence covers Odin EQ: the program, its setup files, its source code, its 
 
 4. Other versions. This licence belongs to the version it comes with. Later versions can have other terms, and features in them can cost money.
 
-5. Parts by others. Fonts, icons and libraries made by others keep their own licences. They are listed in the program under Settings, Licences, and in the folder src/assets. The parts of the driver that come from Microsoft are under driver/LICENSE-MS-PL.txt.
+5. Parts by others. Fonts, icons and libraries made by others keep their own licences. They are listed in the program under Settings, About, and in the folder src/assets. The parts of the driver that come from Microsoft are under driver/LICENSE-MS-PL.txt.
 
 6. No warranty. Odin EQ is provided as it is, without warranty of any kind. As far as the law allows, drvova is not liable for damage that comes from using it.
 

@@ -81,6 +81,10 @@ and the tone generator, crossfeed, Mute and Bypass.
 
 <img src="docs/images/settings.png" alt="The settings" width="480">
 
+**About** (Settings > About) shows the version, the licences and a link to this page:
+
+<img src="docs/images/about.png" alt="The About page" width="560">
+
 **Crossfeed** (Settings > Crossfeed) lets each ear hear a little of the other side, as with speakers.
 
 <img src="docs/images/crossfeed.png" alt="The crossfeed page" width="440">
@@ -381,7 +385,7 @@ The version number is in `src/eq.rc`.
 - `src`: application state and interface (raylib). `install.odin` and `wizard.odin` are the
   setup program, which is EQ itself built with `INSTALLER` on, and the uninstaller in `eq.exe`.
 - `src/assets`: Instrument Sans (OFL), Lucide icons (ISC) and the program's icon, built into the exe,
-  with the licences of these and of the libraries. **Settings > Licences** shows them.
+  with the licences of these and of the libraries. **Settings > About** shows them.
 
 ## Limits
 
