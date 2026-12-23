@@ -247,8 +247,8 @@ draw :: proc() {
 	DOCK   :: 116
 	STATUS :: 32
 	rl.BeginDrawing()
-	rl.ClearBackground(theme.bar)
 	ui_begin()
+	rl.ClearBackground(theme.bar)
 	modal := app.dialog != .None
 	ui.blocked = modal
 	app.pointed, app.pointed_now = app.pointed_now, -1

@@ -3,6 +3,7 @@ package main
 import "core:fmt"
 import "core:math"
 import "core:os"
+import "core:reflect"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
@@ -15,6 +16,7 @@ import "audio"
 
 // ---- Theme ----
 
+// Only colours and f32 numbers, or arrays of colours; see blend.
 Theme :: struct {
 	bg, bar, side, dock: rl.Color, // the display, the window around the modules, and the modules
 	spot:       rl.Color, // the light on the top of the display
@@ -40,6 +42,8 @@ Theme :: struct {
 	seam, shine: f32, // around a key: the dark seam, and the light on the panel above it
 	cap:        rl.Color, // handles, which have to stand out more than buttons
 	knob:       rl.Color,
+	tint, ember: f32, // how much colour is in the fill of a control that is on, and in the rim of a lit key
+	float:      f32, // the strength of the shadow under floating surfaces
 }
 
 @(private="file", rodata)
@@ -57,6 +61,7 @@ DARK := Theme{
 		{239, 152, 115, 255}, {163, 183, 252, 255}, {228, 127, 158, 255},
 	},
 	lift = 0.1, drop = 0.14, edge = {{255, 255, 255, 46}, {0, 0, 0, 90}}, shadow = 0.45, seam = 0.75, shine = 0.13, cap = {84, 87, 92, 255}, knob = {26, 27, 29, 255},
+	tint = 0.26, ember = 0.55, float = 0.5,
 }
 
 @(private="file", rodata)
@@ -74,16 +79,35 @@ LIGHT := Theme{
 		{155, 68, 32, 255}, {70, 90, 162, 255}, {162, 55, 93, 255},
 	},
 	lift = 0.12, drop = 0.07, edge = {{120, 132, 146, 80}, {90, 102, 116, 150}}, shadow = 0.1, seam = 0.16, shine = 0.9, cap = {255, 255, 255, 255}, knob = {255, 255, 255, 255},
+	tint = 0.1, ember = 0.2, float = 0.13,
 }
 
 theme: Theme
 
+// At the start; after that, `theme` follows `app.light` by itself.
 set_theme :: proc(light: bool) {
 	app.light = light
 	theme = LIGHT if light else DARK
 }
 
-cycle_theme :: proc() { set_theme(!app.light) }
+@(private="file")
+blend :: proc(a, b: Theme, t: f32) -> (mixed: Theme) {
+	a, b := a, b
+	at :: proc($T: typeid, theme: ^Theme, offset: uintptr) -> ^T { return (^T)(uintptr(theme) + offset) }
+	for field in reflect.struct_fields_zipped(Theme) {
+		if field.type.id == f32 {
+			at(f32, &mixed, field.offset)^ = math.lerp(at(f32, &a, field.offset)^, at(f32, &b, field.offset)^, t)
+			continue
+		}
+		for i in 0 ..< field.type.size / size_of(rl.Color) {
+			offset := field.offset + uintptr(i * size_of(rl.Color))
+			at(rl.Color, &mixed, offset)^ = rl.ColorLerp(at(rl.Color, &a, offset)^, at(rl.Color, &b, offset)^, t)
+		}
+	}
+	return
+}
+
+cycle_theme :: proc() { app.light = !app.light }
 
 // Smallest window, in logical pixels, in which no controls overlap.
 MIN_WIDTH  :: 1280
@@ -163,7 +187,7 @@ UI :: struct {
 	refused:       bool,
 
 	// How far each of these has opened, from 0 to 1; see glide.
-	shown:         struct { tone, list, scrim, dialog, card, menu, tip: f32 },
+	shown:         struct { tone, list, scrim, dialog, card, menu, tip, message, light: f32 },
 	eased:         map[Eased_Key]Eased,
 	frame:         int,
 	still:         bool, // no motion: everything opens at once
@@ -174,6 +198,7 @@ UI :: struct {
 	tip:           string, // tooltip text for the current frame
 	tip_at:        rl.Rectangle, // the control it belongs to
 	pointed:       rl.Rectangle, // the last area that `hovered` found under the pointer
+	message_drawn: string, // owned; the note in the status bar
 	tip_drawn:     struct { text: string, at: rl.Rectangle }, // owned copy of the last one shown, for its way out
 	tip_since:     f64, // when the pointer came to rest on something with a tooltip
 	tip_seen:      f64, // when there was last a tooltip
@@ -191,6 +216,13 @@ ui_begin :: proc() {
 	ui.frame += 1
 	ui.still = ui.width == 0 || !motion_wanted() // what is open at the start does not slide in
 	ui.width, ui.height = f32(rl.GetScreenWidth()), f32(rl.GetScreenHeight())
+	if day := &ui.shown.light; day^ != (1 if app.light else 0) {
+		glide(day, app.light)
+		theme = blend(DARK, LIGHT, day^)
+		// Text blended half-way would vanish against its background.
+		nearer := LIGHT if day^ > 0.5 else DARK
+		theme.text, theme.muted, theme.faint = nearer.text, nearer.muted, nearer.faint
+	}
 	ui.cursor = .DEFAULT
 	ui.edit_seen = false
 	ui.menu_seen = false
@@ -622,7 +654,7 @@ key :: proc(r: rl.Rectangle, fill: rl.Color, radius: f32, down := false) {
 // A key with a lamp behind it, hottest at its edge.
 lamp_key :: proc(r: rl.Rectangle, radius: f32, down := false) {
 	key(r, theme.accent_fill, radius, down)
-	feather(on_pixels(r), radius, -6, rl.ColorLerp(theme.accent_fill, {255, 110, 0, 255}, 0.2 if app.light else 0.55))
+	feather(on_pixels(r), radius, -6, rl.ColorLerp(theme.accent_fill, {255, 110, 0, 255}, theme.ember))
 }
 
 // A control that stands out from its panel, or is pushed into it while `down`. One that
@@ -660,7 +692,7 @@ sunken :: proc(r: rl.Rectangle, radius: f32, warm: f32 = 0) {
 }
 
 // The fill of a control that is on, faint enough for a label in `tint` to stay readable.
-tinted :: proc(tint: rl.Color) -> rl.Color { return rl.ColorLerp(theme.well, tint, 0.1 if app.light else 0.26) }
+tinted :: proc(tint: rl.Color) -> rl.Color { return rl.ColorLerp(theme.well, tint, theme.tint) }
 
 // A small light, which glows while on.
 lamp :: proc(centre: rl.Vector2, color: rl.Color, on: bool) {
@@ -1296,7 +1328,7 @@ menu_draw :: proc() {
 }
 
 shadow :: proc(r: rl.Rectangle, radius: f32) {
-	cast_shadow(r, radius, 8, 24, 0.13 if app.light else 0.5)
+	cast_shadow(r, radius, 8, 24, theme.float)
 }
 
 // ---- Dialogs ----

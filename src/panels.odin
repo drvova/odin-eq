@@ -948,10 +948,15 @@ status_bar :: proc(r: rl.Rectangle) {
 	}
 	healthy := e.running && !needs_routing && !app.block.active && app.message == ""
 	if app.message != "" { message, color = app.message, theme.warn if app.message_is_warning else theme.text }
+	if app.message != ui.message_drawn {
+		set_string(&ui.message_drawn, app.message)
+		ui.shown.message = 0
+	}
+	glide(&ui.shown.message, true)
 	details := rl.Rectangle{r.x + 16, r.y + 4, min(text_width(message, .Small) + 28, area.width + 22), r.height - 8}
 	if highlight({"engine", 0}, details) { tooltip(message if text_width(message, .Small) > area.width else "Engine details") }
 	lamp({r.x + 27, mid}, light, light != theme.faint)
-	text_fitted(area, message, color, .Small)
+	text_fitted(area, message, fade(color, ui.shown.message), .Small)
 	if clicked({"engine", 0}, details) { app.dialog = .Engine }
 	if healthy {
 		Field :: struct { label, value: string, color: rl.Color }
@@ -966,9 +971,9 @@ status_bar :: proc(r: rl.Rectangle) {
 		for f in fields { width += text_width(f.label, .Unit) + 5 + text_width(f.value, .Small) + GAP }
 		x := min(r.x + r.width * 0.3, area.x + area.width - width) // clear of the meters
 		for f in fields {
-			text({x, r.y, 40, r.height}, f.label, theme.muted, .Unit)
+			text({x, r.y, 40, r.height}, f.label, fade(theme.muted, ui.shown.message), .Unit)
 			x += text_width(f.label, .Unit) + 5
-			text({x, r.y, 200, r.height}, f.value, f.color, .Small)
+			text({x, r.y, 200, r.height}, f.value, fade(f.color, ui.shown.message), .Small)
 			x += text_width(f.value, .Small) + GAP
 		}
 	}
