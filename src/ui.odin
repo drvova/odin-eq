@@ -429,9 +429,11 @@ FRAME_RADIUS :: 8
 // The back and highlights of a switch whose cells fill the frame `r`; the caller draws the
 // contents. Every highlight is rounded. The one under the pointer continues behind the
 // selected cell beside it, so that no gap shows between their corners.
-// Returns the cells pressed and under the pointer, or -1.
+// `selected` can lie outside the cells, for none. Returns the cells pressed and under the
+// pointer, or -1.
 switch_cells :: proc(id: Id, r: rl.Rectangle, cells: []rl.Rectangle, selected: int, back, tint: rl.Color) -> (pressed, hot: int) {
 	pressed, hot = -1, -1
+	chosen := selected >= 0 && selected < len(cells)
 	rounded(r, back, FRAME_RADIUS)
 	for cell, i in cells {
 		cell_id := Id{id.name, id.index * 10 + i}
@@ -440,11 +442,11 @@ switch_cells :: proc(id: Id, r: rl.Rectangle, cells: []rl.Rectangle, selected: i
 	}
 	if hot >= 0 && hot != selected {
 		area := cells[hot]
-		if hot == selected - 1 { area.width += 2 * FRAME_RADIUS }
-		if hot == selected + 1 { area.x -= 2 * FRAME_RADIUS; area.width += 2 * FRAME_RADIUS }
+		if chosen && hot == selected - 1 { area.width += 2 * FRAME_RADIUS }
+		if chosen && hot == selected + 1 { area.x -= 2 * FRAME_RADIUS; area.width += 2 * FRAME_RADIUS }
 		rounded(area, fade(theme.muted, 0.22 if ui.active != {} else 0.12), FRAME_RADIUS)
 	}
-	if selected >= 0 && selected < len(cells) {
+	if chosen {
 		// Opaque, to hide what continues behind it.
 		rounded(cells[selected], rl.ColorAlphaBlend(back, fade(tint, 0.24 if hot == selected else 0.16), rl.WHITE), FRAME_RADIUS)
 	}
