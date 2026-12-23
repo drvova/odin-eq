@@ -292,7 +292,7 @@ band_card :: proc(r: rl.Rectangle, i: int) {
 	if hot >= 0 { tooltip(channel_tips[hot]) }
 	for channel, j in channels {
 		cell := cells[j]
-		tint := color if b.channel == channel else (theme.text if hot == j else theme.muted)
+		tint := color if b.channel == channel else rl.ColorLerp(theme.muted, theme.text, warmth(cell_id({"card-channel", 0}, j), hot == j))
 		if channel == .Both { icon({cell.x + cell.width / 2, cell.y + cell.height / 2}, .Link, tint, 14) } else { text(cell, names[j], tint, .Label, .Center) }
 	}
 	rule(r.x + 149, r.y + 12, r.y + 109)
@@ -736,7 +736,8 @@ draw_nodes :: proc(plot: rl.Rectangle) {
 			rl.DrawCircleV(p, SELECTED_RADIUS + 1.5, theme.bg)
 			raised_disc(p, SELECTED_RADIUS, color)
 		} else {
-			if app.multi[i] { rl.DrawCircleV(p, NODE_RADIUS + 4, fade(color, 0.35)) } else if i == app.pointed { rl.DrawCircleV(p, NODE_RADIUS + 4, fade(color, 0.25)) }
+			warm := warmth({"node", i}, i == app.pointed)
+			if app.multi[i] { rl.DrawCircleV(p, NODE_RADIUS + 4, fade(color, 0.35)) } else if warm > 0 { rl.DrawCircleV(p, NODE_RADIUS + 4, fade(color, 0.25 * warm)) }
 			rl.DrawCircleV(p, NODE_RADIUS + 1.5, theme.bg) // sets it apart from the curves it lies on
 			rl.DrawCircleV(p, NODE_RADIUS, color)
 			raised_disc(p, NODE_RADIUS - 1.6, tinted(color))
@@ -782,10 +783,11 @@ draw_q_arrows :: proc(plot: rl.Rectangle) {
 		if !inside { continue }
 		h := hovered({c.x - 8, c.y - 8, 16, 16}) || (app.graph.q_dragging && ui.active == Id{"q-arrow", side})
 		if h { ui.cursor = .POINTING_HAND }
+		ink := fade(color, 0.6 + 0.4 * warmth({"q-arrow", side}, h))
 		// Chevron pointing outward
 		dir := f32(1) if side == 1 else f32(-1)
-		rl.DrawLineEx({c.x, c.y - 5}, {c.x + dir * 6, c.y}, 2, color if h else fade(color, 0.6))
-		rl.DrawLineEx({c.x + dir * 6, c.y}, {c.x, c.y + 5}, 2, color if h else fade(color, 0.6))
+		rl.DrawLineEx({c.x, c.y - 5}, {c.x + dir * 6, c.y}, 2, ink)
+		rl.DrawLineEx({c.x + dir * 6, c.y}, {c.x, c.y + 5}, 2, ink)
 	}
 }
 

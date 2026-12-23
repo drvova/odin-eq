@@ -118,6 +118,8 @@ Align :: enum { Left, Center, Right }
 // Identifies a widget across frames. `index` separates rows of a list.
 Id :: struct { name: string, index: int }
 
+Eased_Key :: struct { id: Id, what: enum { State, Hover } }
+
 // A value on its way to where its control wants it; see ease.
 Eased :: struct { at: [2]f32, frame: int }
 
@@ -162,7 +164,7 @@ UI :: struct {
 
 	// How far each of these has opened, from 0 to 1; see glide.
 	shown:         struct { tone, list, scrim, dialog, card, menu: f32 },
-	eased:         map[Id]Eased,
+	eased:         map[Eased_Key]Eased,
 	frame:         int,
 	still:         bool, // no motion: everything opens at once
 	dialog:        Dialog, // the one on screen, also while it closes
@@ -226,18 +228,21 @@ approach :: proc(at: ^f32, goal, near: f32) {
 // Follows `goal` for a control that keeps no state of its own. One that was not on screen
 // in the last frame starts at its goal. Asking again in the same frame changes nothing.
 @(private="file")
-ease :: proc(id: Id, goal: [2]f32, near: f32) -> [2]f32 {
-	e, known := ui.eased[id]
+ease :: proc(key: Eased_Key, goal: [2]f32, near: f32) -> [2]f32 {
+	e, known := ui.eased[key]
 	if known && e.frame == ui.frame { return e.at }
 	if !known || e.frame != ui.frame - 1 { e.at = goal }
 	for &v, i in e.at { approach(&v, goal[i], near) }
 	e.frame = ui.frame
-	ui.eased[id] = e
+	ui.eased[key] = e
 	return e.at
 }
 
 // How far a control has lit up, from 0 to 1.
-lit_up :: proc(id: Id, on: bool) -> f32 { return ease(id, {1 if on else 0, 0}, 0.004).x }
+lit_up :: proc(id: Id, on: bool) -> f32 { return ease({id, .State}, {1 if on else 0, 0}, 0.004).x }
+
+// The same for the light on a control under the pointer.
+warmth :: proc(id: Id, hot: bool) -> f32 { return ease({id, .Hover}, {1 if hot else 0, 0}, 0.004).x }
 
 // Fades everything drawn in the rest of the scope by `t`, and scales it about `centre`
 // from `from` to its full size. Inside another one it does nothing.
@@ -645,11 +650,11 @@ raised :: proc(r: rl.Rectangle, fill: rl.Color, radius: f32, down := false, fram
 }
 
 // A recess in the panel that holds a value or a choice.
-sunken :: proc(r: rl.Rectangle, radius: f32, hot := false) {
+sunken :: proc(r: rl.Rectangle, radius: f32, warm: f32 = 0) {
 	area := on_pixels(r)
 	shine_above(area, radius, min(area.height / 3, 7), theme.shine * 0.7)
 	cast_shadow(r, radius, 1, min(area.height / 4, 4), theme.shadow * 0.6)
-	raised(r, lit(theme.well, hot), radius, down = true)
+	raised(r, lit(theme.well, warm), radius, down = true)
 	feather(area, radius, -min(radius, 5), fade(rl.BLACK, theme.shadow * 0.7)) // from its walls
 }
 
@@ -670,23 +675,24 @@ raised_disc :: proc(centre: rl.Vector2, radius: f32, fill: rl.Color, down := fal
 }
 
 // A round handle with a dot in the colour of what it sets.
-grip :: proc(centre: rl.Vector2, radius: f32, tint: rl.Color, hot, down: bool) {
+grip :: proc(centre: rl.Vector2, radius: f32, tint: rl.Color, warm: f32, down: bool) {
 	cast_shadow({centre.x - radius, centre.y - radius, 2 * radius, 2 * radius}, radius, 2, 5, theme.shadow)
-	raised_disc(centre, radius, lit(theme.cap, hot), down)
+	raised_disc(centre, radius, lit(theme.cap, warm), down)
 	rl.DrawCircleV(centre, max(radius * 0.28, 1.8), tint)
 }
 
-// `fill` as it looks under the pointer.
-lit :: proc(fill: rl.Color, hot: bool) -> rl.Color { return rl.ColorLerp(fill, theme.text, 0.08) if hot else fill }
+// `fill` as it looks under the pointer; see warmth.
+lit :: proc(fill: rl.Color, warm: f32) -> rl.Color { return rl.ColorLerp(fill, theme.text, 0.08 * warm) }
 
 // The handle of a slider, with a line at the exact value.
 handle :: proc(at: f32, r: rl.Rectangle, tint: rl.Color, id: Id, hot: bool) {
 	WIDTH :: 11
 	x := snap(at)
 	cap := rl.Rectangle{x - WIDTH / 2.0, r.y - 2, WIDTH, r.height + 4}
-	if hot { rounded(inset(cap, -3, -3), fade(tint, 0.25), 6) }
+	warm := warmth(id, hot)
+	if warm > 0 { rounded(inset(cap, -3, -3), fade(tint, 0.25 * warm), 6) }
 	cast_shadow(cap, 3.5, 2, 6, theme.shadow)
-	raised(cap, lit(theme.cap, hot), 3.5, ui.active == id)
+	raised(cap, lit(theme.cap, warm), 3.5, ui.active == id)
 	rounded({x - 1, cap.y + 4, 2, cap.height - 8}, tint, 1)
 }
 
@@ -723,18 +729,20 @@ clicked :: proc(id: Id, r: rl.Rectangle) -> bool {
 	return ui.active == id && rl.IsMouseButtonReleased(.LEFT) && rl.CheckCollisionPointRec(rl.GetMousePosition(), r)
 }
 
-// The background of a borderless control under the pointer, stronger while pressed. Drawn
-// before the control's content.
+// The background of a borderless control under the pointer or with its menu open, stronger
+// while pressed. Drawn before the control's content.
 highlight :: proc(id: Id, r: rl.Rectangle, radius: f32 = 6) -> (hot: bool) {
 	down := ui.active == id
 	hot = hovered(r) || down
-	if hot { rounded(r, fade(theme.muted, 0.22 if down else 0.12), radius) }
+	warm := warmth(id, hot || (ui.menu_open && ui.menu.owner == id))
+	if warm > 0 { rounded(r, fade(theme.muted, 0.22 if down else 0.12 * warm), radius) }
 	return
 }
 
 // Lightens or, while pressed, darkens a control that has its own fill.
 tint_fill :: proc(id: Id, r: rl.Rectangle, radius: f32) {
-	if ui.active == id { rounded(r, fade(rl.BLACK, 0.12), radius) } else if hovered(r) { rounded(r, fade(rl.WHITE, 0.14), radius) }
+	warm := warmth(id, hovered(r) || ui.active == id)
+	if ui.active == id { rounded(r, fade(rl.BLACK, 0.12), radius) } else if warm > 0 { rounded(r, fade(rl.WHITE, 0.14 * warm), radius) }
 }
 
 // A round button. Only the circle itself reacts, not the corners around it.
@@ -747,7 +755,7 @@ round_button :: proc(id: Id, centre: rl.Vector2, radius: f32, on: bool, tint: rl
 	if hot { tooltip(tip) }
 	t := lit_up(id, on)
 	if glows { for spread in ([2]f32{5, 3}) { rl.DrawCircleV(centre, radius + spread, fade(tint, 0.12 * t)) } }
-	key(r, lit(rl.ColorLerp(theme.field, tinted(tint), t), hot), radius, ui.active == id)
+	key(r, lit(rl.ColorLerp(theme.field, tinted(tint), t), warmth(id, hot)), radius, ui.active == id)
 	if t > 0 { outline(r, fade(tint, 0.55 * t), radius) }
 	return
 }
@@ -789,7 +797,7 @@ button :: proc(id: Id, r: rl.Rectangle, label: string, on := false, tint := rl.C
 	result := clicked(id, r)
 	color := tint if (tint != {}) else theme.accent
 	t := lit_up(id, on)
-	key(r, lit(rl.ColorLerp(theme.field, tinted(color), t), hot), 7, ui.active == id)
+	key(r, lit(rl.ColorLerp(theme.field, tinted(color), t), warmth(id, hot)), 7, ui.active == id)
 	if t > 0 { outline(r, fade(color, 0.55 * t), 7) }
 	text_fitted(inset(r, 6, 0), label, rl.ColorLerp(theme.text, color, t), .Body, .Center)
 	return result
@@ -825,7 +833,7 @@ icon_button :: proc(id: Id, r: rl.Rectangle, i: Icon, tip := "", color := rl.Col
 	if !enabled { icon(centre, i, fade(theme.faint, 0.45), size); return false }
 	result := clicked(id, r)
 	highlight(id, r)
-	tint := color if (color != {}) else (theme.text if hot else theme.muted)
+	tint := color if (color != {}) else rl.ColorLerp(theme.muted, theme.text, warmth(id, hot))
 	icon(centre, i, tint, size)
 	return result
 }
@@ -836,8 +844,8 @@ toggle :: proc(id: Id, r: rl.Rectangle, value: ^bool, label: string) -> bool {
 	if changed { value^ = !value^ }
 	W, H :: 30, 16
 	track := rl.Rectangle{r.x + r.width - W, r.y + (r.height - H) / 2, W, H}
-	if hot { rounded(inset(track, -3, -3), fade(theme.accent if value^ else theme.muted, 0.25), H / 2 + 3) }
-	t := lit_up(id, value^)
+	t, warm := lit_up(id, value^), warmth(id, hot)
+	if warm > 0 { rounded(inset(track, -3, -3), fade(rl.ColorLerp(theme.muted, theme.accent, t), 0.25 * warm), H / 2 + 3) }
 	if t < 1 { sunken(track, H / 2) }
 	if t > 0 { raised(track, rl.ColorLerp(theme.well, theme.accent, t), H / 2, down = true) }
 	raised_disc({track.x + H / 2 + (W - H) * t, track.y + H / 2}, 6, rl.ColorLerp(theme.text, theme.accent_ink, t))
@@ -854,11 +862,11 @@ checkbox :: proc(id: Id, r: rl.Rectangle, value: ^bool, label, tip: string) -> b
 	changed := clicked(id, r)
 	if changed { value^ = !value^ }
 	box := rl.Rectangle{r.x, r.y + (r.height - 13) / 2, 13, 13}
-	if hot { rounded(inset(box, -3, -3), fade(theme.accent if value^ else theme.muted, 0.25), 6) }
-	t := lit_up(id, value^)
+	t, warm := lit_up(id, value^), warmth(id, hot)
+	if warm > 0 { rounded(inset(box, -3, -3), fade(rl.ColorLerp(theme.muted, theme.accent, t), 0.25 * warm), 6) }
 	if t < 1 {
 		sunken(box, 3)
-		outline(box, theme.text if hot else theme.faint, 3)
+		outline(box, rl.ColorLerp(theme.faint, theme.text, warm), 3)
 	}
 	if t > 0 {
 		centre := rl.Vector2{box.x + 6.5, box.y + 6.5}
@@ -875,6 +883,8 @@ checkbox :: proc(id: Id, r: rl.Rectangle, value: ^bool, label, tip: string) -> b
 
 FRAME_RADIUS :: 8
 
+cell_id :: proc(id: Id, i: int) -> Id { return {id.name, id.index * 10 + i} }
+
 // The back and highlights of a switch whose cells fill the frame `r`; the caller draws the
 // contents. Every highlight is rounded. The one under the pointer continues behind the
 // selected cell beside it, so that no gap shows between their corners.
@@ -885,23 +895,24 @@ switch_cells :: proc(id: Id, r: rl.Rectangle, cells: []rl.Rectangle, selected: i
 	chosen := selected >= 0 && selected < len(cells)
 	sunken(r, FRAME_RADIUS)
 	for cell, i in cells {
-		cell_id := Id{id.name, id.index * 10 + i}
-		if hovered(cell) || ui.active == cell_id { hot = i }
-		if clicked(cell_id, cell) { pressed = i }
+		if hovered(cell) || ui.active == cell_id(id, i) { hot = i }
+		if clicked(cell_id(id, i), cell) { pressed = i }
 	}
-	if hot >= 0 && hot != selected {
-		area := cells[hot]
-		if chosen && hot == selected - 1 { area.width += 2 * FRAME_RADIUS }
-		if chosen && hot == selected + 1 { area.x -= 2 * FRAME_RADIUS; area.width += 2 * FRAME_RADIUS }
-		rounded(area, fade(theme.muted, 0.22 if ui.active != {} else 0.12), FRAME_RADIUS)
+	for cell, i in cells {
+		warm := warmth(cell_id(id, i), i == hot)
+		if warm == 0 { continue }
+		area := cell
+		if chosen && i == selected - 1 { area.width += 2 * FRAME_RADIUS }
+		if chosen && i == selected + 1 { area.x -= 2 * FRAME_RADIUS; area.width += 2 * FRAME_RADIUS }
+		rounded(area, fade(theme.muted, 0.22 if ui.active == cell_id(id, i) else 0.12 * warm), FRAME_RADIUS)
 	}
 	if chosen {
 		// Relative to the switch, so that it only slides to another choice and not with the layout.
 		cell := cells[selected]
-		at := ease(id, {cell.x - r.x, cell.width}, 0.3)
+		at := ease({id, .State}, {cell.x - r.x, cell.width}, 0.3)
 		cell.x, cell.width = r.x + at.x, at.y
 		// Opaque, to hide what continues behind it.
-		raised(cell, lit(tinted(tint), hot == selected), FRAME_RADIUS, framed = true)
+		raised(cell, lit(tinted(tint), warmth(cell_id(id, selected), hot == selected)), FRAME_RADIUS, framed = true)
 	}
 	return
 }
@@ -930,7 +941,7 @@ segmented :: proc(id: Id, r: rl.Rectangle, selected: ^int, labels: []string, tin
 	if enabled {
 		pressed, hot := switch_cells(id, r, cells, selected^, color)
 		if pressed >= 0 && pressed != selected^ { selected^ = pressed; changed = true }
-		for label, i in labels { text(cells[i], label, color if i == selected^ else (theme.text if i == hot else theme.muted), .Body, .Center) }
+		for label, i in labels { text(cells[i], label, color if i == selected^ else rl.ColorLerp(theme.muted, theme.text, warmth(cell_id(id, i), i == hot)), .Body, .Center) }
 	} else {
 		sunken(r, FRAME_RADIUS)
 		for label, i in labels { text(cells[i], label, fade(theme.faint, 0.6), .Body, .Center) }
@@ -1073,7 +1084,7 @@ number_field :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, format: 
 			ui.edit_len = len(initial)
 		}
 	}
-	if boxed { sunken(r, 6, hot || ui.active == id) } else { highlight(id, r) }
+	if boxed { sunken(r, 6, warmth(id, hot || ui.active == id)) } else { highlight(id, r) }
 	quantity(inner, format_number(value^, format), color, align)
 	return
 }
@@ -1116,10 +1127,11 @@ knob :: proc(id: Id, centre: rl.Vector2, radius: f32, value: ^f64, lo, hi, origi
 		long := i % (TICKS / 2) == 0
 		rl.DrawLineEx(at(centre, degrees, radius + 2.5), at(centre, degrees, radius + (5.5 if long else 4.5)), 1, theme.muted if long else theme.faint)
 	}
-	rl.DrawRing(centre, radius - 5, radius + 2, min(from, angle), max(from, angle), i32(abs(angle - from) / 5) + 1, fade(tint, 0.3 if hot else 0.15))
+	warm := warmth(id, hot)
+	rl.DrawRing(centre, radius - 5, radius + 2, min(from, angle), max(from, angle), i32(abs(angle - from) / 5) + 1, fade(tint, 0.15 + 0.15 * warm))
 	arc(centre, radius, from, angle, tint)
 	cap := radius - 6
-	raised_disc(centre, cap, lit(theme.knob, hot), ui.active == id)
+	raised_disc(centre, cap, lit(theme.knob, warm), ui.active == id)
 	rl.DrawLineEx(at(centre, angle, cap * 0.4), at(centre, angle, cap - 2), 2, theme.text)
 	return
 }
@@ -1203,10 +1215,11 @@ dropdown :: proc(id: Id, r: rl.Rectangle, current: string, items: []string, boxe
 	for item, i in items { if item == current { selected = i } }
 	hot: bool
 	choice, opened, hot = menu(id, r, items, selected = selected, divider = divider)
+	warm := warmth(id, hot)
 	if boxed {
-		sunken(r, 7, hot)
-	} else if hot {
-		rounded(r, fade(theme.muted, 0.12))
+		sunken(r, 7, warm)
+	} else if warm > 0 {
+		rounded(r, fade(theme.muted, 0.12 * warm))
 	}
 	area := rl.Rectangle{r.x + lead, r.y, r.width - lead - 24, r.height}
 	text_fitted(area, current, color)
@@ -1243,8 +1256,9 @@ menu_draw :: proc() {
 	for item, i in ui.menu.items {
 		row := rl.Rectangle{r.x + 4, list.y + f32(i) * ROW - ui.menu_scroll, r.width - 8, ROW}
 		if row.y + ROW < list.y || row.y > list.y + list.height { continue }
-		if rl.CheckCollisionPointRec(mouse, row) && rl.CheckCollisionPointRec(mouse, list) {
-			rounded(row, fade(theme.muted, 0.16), 5) // not in the colour of the ticked item
+		hot := rl.CheckCollisionPointRec(mouse, row) && rl.CheckCollisionPointRec(mouse, list)
+		if warm := warmth({"menu-row", i}, hot); warm > 0 { rounded(row, fade(theme.muted, 0.16 * warm), 5) } // not in the colour of the ticked item
+		if hot {
 			ui.cursor = .POINTING_HAND
 			if rl.IsMouseButtonPressed(.LEFT) {
 				ui.menu_result = i

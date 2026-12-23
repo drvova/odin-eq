@@ -99,7 +99,7 @@ top_bar :: proc(r: rl.Rectangle) {
 	load := rl.Rectangle{x, y, 142, h}
 	explain(load, "Load a measurement, a target or other files")
 	picked, _, hot := menu({"import", 0}, load, imports)
-	key(load, lit(theme.field, hot), 7, ui.active == Id{"import", 0})
+	key(load, lit(theme.field, warmth({"import", 0}, hot)), 7, ui.active == Id{"import", 0})
 	icon({x + 13, mid}, .File_Up, theme.muted)
 	text({x + 27, y, 90, h}, "Measurement")
 	icon({x + 131, mid}, .Chevron_Down, theme.muted, 14)
@@ -120,9 +120,10 @@ top_bar :: proc(r: rl.Rectangle) {
 		x -= 38
 		area := rl.Rectangle{x, mid - 15, 32, 30}
 		closing := i == 0 && (hovered(area) || ui.active == Id{"window", 0})
-		if closing { rounded(area, theme.danger) }
+		red := warmth({"window-close", 0}, closing) if i == 0 else 0
+		if red > 0 { rounded(area, fade(theme.danger, red)) }
 		tips := [3]string{"Close", "Restore" if window_maximized() else "Maximize", "Minimize"}
-		if icon_button({"window", i}, area, glyph, tips[i], color = rl.WHITE if closing else {}, size = 17 if i == 0 else 14) {
+		if icon_button({"window", i}, area, glyph, tips[i], color = rl.ColorLerp(theme.muted, rl.WHITE, red) if red > 0 else {}, size = 17 if i == 0 else 14) {
 			switch i {
 			case 0: window_close()
 			case 1: window_toggle_maximized()
@@ -247,10 +248,11 @@ graph_header :: proc(r: rl.Rectangle, plot: rl.Rectangle) {
 	t := rl.Rectangle{(x + right - w) / 2, y, w, h}
 	clear := rl.Rectangle{t.x + w - 25, mid - 11, 22, 22}
 	hot := !(loaded && hovered(clear)) && (hovered(t) || ui.active == Id{"target", 0})
-	sunken(t, 7, hot)
+	warm := warmth({"target", 0}, hot)
+	sunken(t, 7, warm)
 	visible := loaded && shown(.Target)
 	icon({t.x + 14, mid}, .Eye if visible else .Eye_Off, theme.muted)
-	text_fitted({t.x + 30, y, w - 54, h}, label, theme.text if visible || hot else theme.muted)
+	text_fitted({t.x + 30, y, w - 54, h}, label, theme.text if visible else rl.ColorLerp(theme.muted, theme.text, warm))
 	if loaded {
 		if icon_button({"target-clear", 0}, clear, .Close, "Remove target", size = 14) { unload_target() }
 	} else {
@@ -379,7 +381,7 @@ band_list :: proc(r: rl.Rectangle) {
 	text({r.x + 18, r.y + 12, 60, 30}, "Bands", theme.text, .Title)
 	text({r.x + 26 + text_width("Bands", .Title), r.y + 13, 40, 30}, fmt.tprint(app.eq.count), theme.muted)
 	add := rl.Rectangle{r.x + r.width - 90, r.y + 12, 72, 30}
-	key(add, lit(theme.field, hovered(add)), 7, ui.active == Id{"add", 0})
+	key(add, lit(theme.field, warmth({"add", 0}, hovered(add) || ui.active == Id{"add", 0})), 7, ui.active == Id{"add", 0})
 	icon({add.x + 15, add.y + 15}, .Plus, theme.accent, 14)
 	text({add.x + 30, add.y, 40, 30}, "Add")
 	explain(add, "Add a band. A double-click on the graph adds one there")
@@ -448,13 +450,14 @@ band_row :: proc(r: rl.Rectangle, i: int) -> (remove: bool) {
 	hot := hovered(r)
 	if hot { app.pointed_now = i }
 	selected := i == app.selected || app.multi[i]
+	warm := warmth({"band-row", i}, hot || i == app.pointed)
 	if selected {
 		raised(r, tinted(color), 6)
 		outline(r, fade(color, 0.28), 6)
 		rounded({r.x + 1, r.y + 6, 2.5, r.height - 12}, color, 1)
 	} else {
 		if i % 2 == 0 { rounded(r, fade(theme.bg, 0.45), 6) }
-		if hot || i == app.pointed { rounded(r, fade(theme.muted, 0.09), 6) }
+		if warm > 0 { rounded(r, fade(theme.muted, 0.09 * warm), 6) }
 	}
 	if hot && rl.IsMouseButtonPressed(.LEFT) {
 		if rl.IsKeyDown(.LEFT_SHIFT) || rl.IsKeyDown(.RIGHT_SHIFT) { app.multi[i] = !app.multi[i] } else { select_band(i) }
@@ -486,7 +489,10 @@ band_row :: proc(r: rl.Rectangle, i: int) -> (remove: bool) {
 	if icon_button({"band-on", i}, {left + 270, mid - 11, 20, 22}, .Power, "Turn off" if b.enabled else "Turn on", color if selected else (theme.muted if b.enabled else fade(theme.faint, 0.6)), size = 13) {
 		b.enabled = !b.enabled
 	}
-	if hot || selected { remove = icon_button({"band-remove", i}, {left + 291, mid - 11, 20, 22}, .Trash, "Delete", size = 13) }
+	if bin := warmth({"band-bin", i}, hot || selected); bin > 0 {
+		emerge(bin)
+		remove = icon_button({"band-remove", i}, {left + 291, mid - 11, 20, 22}, .Trash, "Delete", size = 13)
+	}
 	return
 }
 
@@ -545,7 +551,7 @@ chain :: proc(x, top, row1, row2: f32) {
 	heading(x + 15, top - 12, 100, "CHAIN")
 	row :: proc(index: int, x, mid: f32, id: Id, glyph: Icon, label: string, on: bool) -> (area: rl.Rectangle, power: bool) {
 		area = {x + 11, mid - 13, 142, 26}
-		if !highlight(id, area) && ui.menu_open && ui.menu.owner == id { rounded(area, fade(theme.muted, 0.12)) }
+		highlight(id, area)
 		icon({x + 24, mid}, glyph, theme.accent if on else theme.muted)
 		text_fitted({x + 42, mid - 13, 94, 26}, label)
 		if index == 0 { icon({x + 141, mid}, .Chevron_Up, theme.muted, 14) } // only this row opens a menu
@@ -593,39 +599,39 @@ shape :: proc(x, y: f32) {
 	heading(x + 4, y, 100, "CONTRAST", align = .Center)
 	centre := rl.Vector2{x + 54, mid}
 	drag({"contrast-drag", 0}, {centre.x - 34, mid - 20, 68, 40}, &app.eq.contrast, -dsp.CONTRAST_MAX, dsp.CONTRAST_MAX, 0.1)
-	hot := hovered({centre.x - 34, mid - 20, 68, 40}) || ui.active == Id{"contrast-drag", 0}
+	warm := warmth({"contrast-drag", 0}, hovered({centre.x - 34, mid - 20, 68, 40}) || ui.active == Id{"contrast-drag", 0})
 	for side in ([2]f32{-1, 1}) {
 		points: [21]rl.Vector2
 		for &p, i in points {
 			t := f32(i) / 10 - 1
 			p = {centre.x + t * 27, centre.y + side * 15 * math.smoothstep(f32(0.15), 1, abs(t))}
 		}
-		rl.DrawSplineLinear(raw_data(points[:]), len(points), 1.4, fade(theme.muted, 1 if hot else 0.6))
+		rl.DrawSplineLinear(raw_data(points[:]), len(points), 1.4, fade(theme.muted, 0.6 + 0.4 * warm))
 	}
 	bend: [21]rl.Vector2
 	for &p, i in bend {
 		t := f32(i) / 10 - 1
 		p = {centre.x + t * 27, centre.y - f32(app.eq.contrast / dsp.CONTRAST_MAX) * 15 * math.smoothstep(f32(0.15), 1, abs(t))}
 	}
-	if hot { rl.DrawSplineLinear(raw_data(bend[:]), len(bend), 6, fade(theme.accent, 0.25)) }
+	if warm > 0 { rl.DrawSplineLinear(raw_data(bend[:]), len(bend), 6, fade(theme.accent, 0.25 * warm)) }
 	rl.DrawSplineLinear(raw_data(bend[:]), len(bend), 1.8, theme.accent)
-	for end in ([2]rl.Vector2{bend[0], bend[len(bend) - 1]}) { grip(end, 5, theme.accent, hot, ui.active == Id{"contrast-drag", 0}) }
+	for end in ([2]rl.Vector2{bend[0], bend[len(bend) - 1]}) { grip(end, 5, theme.accent, warm, ui.active == Id{"contrast-drag", 0}) }
 	number_field({"contrast", 0}, {x + 10, y + 77, 88, 24}, &app.eq.contrast, -dsp.CONTRAST_MAX, dsp.CONTRAST_MAX, .Decibels, boxed = false)
 
 	explain({x + 104, y + 15, 92, 86}, "Tilt: up for more treble and less bass, down for the reverse")
 	heading(x + 100, y, 100, "TILT", align = .Center)
 	centre.x = x + 150
 	drag({"tilt-drag", 0}, {centre.x - 34, mid - 20, 68, 40}, &app.eq.tilt, -dsp.TILT_MAX, dsp.TILT_MAX, 0.02)
-	hot = hovered({centre.x - 34, mid - 20, 68, 40}) || ui.active == Id{"tilt-drag", 0}
-	marks := fade(theme.muted, 1 if hot else 0.6)
+	warm = warmth({"tilt-drag", 0}, hovered({centre.x - 34, mid - 20, 68, 40}) || ui.active == Id{"tilt-drag", 0})
+	marks := fade(theme.muted, 0.6 + 0.4 * warm)
 	rl.DrawRing(centre, 25.5, 27, -36, 36, 16, marks)
 	rl.DrawRing(centre, 25.5, 27, 144, 216, 16, marks)
 	for i in -3 ..= 3 { if i != 0 { rl.DrawRectangleRec({centre.x - 3, centre.y + f32(i) * 5, 6, 1}, marks) } }
 	angle := f32(app.eq.tilt / dsp.TILT_MAX) * 0.55
 	arm := rl.Vector2{math.cos(angle), -math.sin(angle)} * 26
-	if hot { rl.DrawLineEx(centre - arm, centre + arm, 6, fade(theme.accent, 0.25)) }
+	if warm > 0 { rl.DrawLineEx(centre - arm, centre + arm, 6, fade(theme.accent, 0.25 * warm)) }
 	rl.DrawLineEx(centre - arm, centre + arm, 1.8, theme.accent)
-	grip(centre, 6.5, theme.accent, hot, ui.active == Id{"tilt-drag", 0})
+	grip(centre, 6.5, theme.accent, warm, ui.active == Id{"tilt-drag", 0})
 	number_field({"tilt", 0}, {x + 100, y + 77, 100, 24}, &app.eq.tilt, -dsp.TILT_MAX, dsp.TILT_MAX, .Octave_Slope, boxed = false)
 
 	heading(x + 208, y, 109, "RANGE", align = .Center)
@@ -901,9 +907,9 @@ tone_slider :: proc(r: rl.Rectangle) {
 	x, y := graph_x(r, app.tone.freq), r.y + r.height / 2
 	sunken({r.x - 3, y - 4, r.width + 6, 8}, 4)
 	rounded({r.x, y - 1.5, max(x - r.x, 3), 3}, theme.tone, 1.5)
-	hot := hovered(r) || ui.active == id
-	if hot { rl.DrawCircleV({x, y}, 12, fade(theme.tone, 0.25)) }
-	grip({x, y}, 9, theme.tone, hot, ui.active == id)
+	warm := warmth(id, hovered(r) || ui.active == id)
+	if warm > 0 { rl.DrawCircleV({x, y}, 12, fade(theme.tone, 0.25 * warm)) }
+	grip({x, y}, 9, theme.tone, warm, ui.active == id)
 }
 
 // ---- Status bar ----
