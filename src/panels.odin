@@ -922,24 +922,29 @@ status_bar :: proc(r: rl.Rectangle) {
 	healthy := e.running && !needs_routing && !app.block.active && app.message == ""
 	if app.message != "" { message, color = app.message, theme.warn if app.message_is_warning else theme.text }
 	details := rl.Rectangle{r.x + 16, r.y + 4, min(text_width(message, .Small) + 28, area.width + 22), r.height - 8}
-	if highlight({"engine", 0}, details) { tooltip("Engine details") }
+	if highlight({"engine", 0}, details) { tooltip(message if text_width(message, .Small) > area.width else "Engine details") }
 	rl.DrawCircleV({r.x + 27, mid}, 5.5, fade(light, 0.18))
 	rl.DrawCircleV({r.x + 27, mid}, 3, light)
 	text_fitted(area, message, color, .Small)
 	if clicked({"engine", 0}, details) { app.dialog = .Engine }
 	if healthy {
-		field :: proc(x: ^f32, r: rl.Rectangle, label, value: string, color: rl.Color) {
-			text({x^, r.y, 40, r.height}, label, theme.muted, .Unit)
-			x^ += text_width(label, .Unit) + 5
-			text({x^, r.y, 200, r.height}, value, color, .Small)
-			x^ += text_width(value, .Small) + 16
+		Field :: struct { label, value: string, color: rl.Color }
+		GAP :: 16
+		fields := make([dynamic]Field, context.temp_allocator)
+		append(&fields, Field{"IN", fmt.tprintf("%v kHz%s", e.source_rate / 1000, " clock-synced" if audio.engine_clock_synced(e) else ""), theme.muted})
+		append(&fields, Field{"OUT", fmt.tprintf("%v kHz %s", e.sample_rate / 1000, output_mode()), theme.muted})
+		append(&fields, Field{"DELAY", fmt.tprintf("%.0f ms", e.latency * 1000), theme.muted})
+		if app.source_volume < 0.995 { append(&fields, Field{"INPUT VOLUME", fmt.tprintf("%.0f %%", app.source_volume * 100), theme.warn}) }
+		if dropouts := audio.engine_dropouts(e); dropouts > 0 { append(&fields, Field{"DROPOUTS", fmt.tprint(dropouts), theme.warn}) }
+		width: f32
+		for f in fields { width += text_width(f.label, .Unit) + 5 + text_width(f.value, .Small) + GAP }
+		x := min(r.x + r.width * 0.3, area.x + area.width - width) // clear of the meters
+		for f in fields {
+			text({x, r.y, 40, r.height}, f.label, theme.muted, .Unit)
+			x += text_width(f.label, .Unit) + 5
+			text({x, r.y, 200, r.height}, f.value, f.color, .Small)
+			x += text_width(f.value, .Small) + GAP
 		}
-		x := r.x + r.width * 0.3
-		field(&x, r, "IN", fmt.tprintf("%v kHz%s", e.source_rate / 1000, " clock-synced" if audio.engine_clock_synced(e) else ""), theme.muted)
-		field(&x, r, "OUT", fmt.tprintf("%v kHz %s", e.sample_rate / 1000, output_mode()), theme.muted)
-		field(&x, r, "DELAY", fmt.tprintf("%.0f ms", e.latency * 1000), theme.muted)
-		if app.source_volume < 0.995 { field(&x, r, "INPUT VOLUME", fmt.tprintf("%.0f %%", app.source_volume * 100), theme.warn) }
-		if dropouts := audio.engine_dropouts(e); dropouts > 0 { field(&x, r, "DROPOUTS", fmt.tprint(dropouts), theme.warn) }
 	}
 }
 

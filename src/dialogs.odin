@@ -15,14 +15,13 @@ draw_engine_dialog :: proc(w, h: f32) {
 	needs_routing := e.running && !app.block.active && !source_is_default()
 	switch {
 	case app.block.active:
-		name := block_holder()
 		append(&rows, Row{value = block_status(), color = theme.warn})
 		append(&rows, Row{value = "It uses your input device in exclusive mode, which locks out every other app.", color = theme.text})
 		append(&rows, Row{value = "To free it, do one of these:", color = theme.muted})
-		append(&rows, Row{value = fmt.tprintf("·  Turn off exclusive mode in the settings of %s.", name), color = theme.text})
-		release := "·  Resume playback in %s, or close it." if audio.engine_uses_cable(app.source) else "·  Close %s, or set it to play to another device."
-		append(&rows, Row{value = fmt.tprintf(release, name), color = theme.text})
-		if strings.contains(strings.to_lower(name, context.temp_allocator), "tidal") {
+		append(&rows, Row{value = "·  Turn off exclusive mode in its settings.", color = theme.text})
+		release := "·  Resume playback there, or close it." if audio.engine_uses_cable(app.source) else "·  Close it, or set it to play to another device."
+		append(&rows, Row{value = release, color = theme.text})
+		if strings.contains(strings.to_lower(app.block.holder, context.temp_allocator), "tidal") {
 			append(&rows, Row{value = "In TIDAL, also turn off volume normalization; it can change the level after a pause.", color = theme.text})
 		}
 		append(&rows, Row{value = "EQ continues by itself within a few seconds.", color = theme.muted})
@@ -56,7 +55,9 @@ draw_engine_dialog :: proc(w, h: f32) {
 		labelled ||= row.label != ""
 		left: f32 = 104 if labelled else 20
 		text({r.x + 20, y, 80, 22}, row.label, theme.muted, .Small)
-		text_fitted({r.x + left, y, r.width - left - 20, 22}, row.value, row.color, .Small)
+		area := rl.Rectangle{r.x + left, y, r.width - left - 20, 22}
+		text_fitted(area, row.value, row.color, .Small)
+		if hovered(area) && text_width(row.value, .Small) > area.width { tooltip(row.value) }
 		y += ROW
 	}
 
