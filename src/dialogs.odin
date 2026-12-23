@@ -62,13 +62,22 @@ draw_engine_dialog :: proc(w, h: f32) {
 	}
 
 	y = r.y + r.height - 52
-	explain({r.x + 20, y, 140, 36}, "Looks for the devices again, then starts")
-	if button({"engine-restart", 0}, {r.x + 20, y, 140, 36}, "Restart engine" if audio_wanted() else "Start engine") {
+	restart :: proc() {
 		app.dialog = .None
 		stop_audio()
 		refresh_devices()
 		start_audio()
 	}
+	RESTART_TIP :: "Looks for the devices again, then starts"
+	if !audio_wanted() { // asks for the devices first when there are none yet
+		start := rl.Rectangle{r.x + r.width - 160, y, 140, 36}
+		explain(start, RESTART_TIP)
+		if button({"engine-close", 0}, {r.x + 20, y, 120, 36}, "Close") { app.dialog = .None }
+		if primary_button({"engine-restart", 0}, start, "Start engine") { restart() }
+		return
+	}
+	explain({r.x + 20, y, 140, 36}, RESTART_TIP)
+	if button({"engine-restart", 0}, {r.x + 20, y, 140, 36}, "Restart engine") { restart() }
 	if (needs_routing || app.source_volume < 0.995) && button({"engine-sound", 0}, {r.x + 168, y, 140, 36}, "Sound settings") { open_sound_settings() }
 	right := r.x + r.width - 20
 	if !needs_routing {
@@ -80,7 +89,7 @@ draw_engine_dialog :: proc(w, h: f32) {
 }
 
 draw_stereo_import_dialog :: proc(w, h: f32) {
-	r := dialog_frame("Import left and right measurements", w, h, 520, 236)
+	r := dialog_frame("Import left and right measurements", w, h, 520, 246)
 	text({r.x + 20, r.y + 48, r.width - 40, 20}, "For headphones measured per channel. Level differences are kept.", theme.muted, .Small)
 	y := r.y + 82
 	for name, side in ([2]string{"Left", "Right"}) {
@@ -134,8 +143,8 @@ draw_auto_eq_dialog :: proc(w, h: f32) {
 	text({inner.x, y, 200, 18}, "Max bands" if app.right == nil else "Max bands per channel", theme.muted, .Small)
 	number_field({"fit-bands", 0}, {inner.x, y + 20, 210, 34}, &app.fit_bands, 1, 20, .Count, enabled = !app.fit_precise)
 	explain({inner.x + 230, y, 210, 54}, "The most Auto-EQ may boost or cut at any frequency")
-	text({inner.x + 230, y, 200, 18}, "Max correction (±dB)", theme.muted, .Small)
-	number_field({"fit-limit", 0}, {inner.x + 230, y + 20, 210, 34}, &app.fit_limit, 1, 18, .Decibels)
+	text({inner.x + 230, y, 200, 18}, "Max correction", theme.muted, .Small)
+	number_field({"fit-limit", 0}, {inner.x + 230, y + 20, 210, 34}, &app.fit_limit, 1, 18, .Limit_DB)
 	y = r.y + r.height - 78
 	if app.fit_precise && dsp.impulse_loaded(&app.impulse) && !app.precise {
 		text({inner.x, y, inner.width, 20}, "This replaces the loaded convolution file.", theme.warn, .Small)

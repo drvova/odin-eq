@@ -1073,7 +1073,7 @@ ruler :: proc(id: Id, r: rl.Rectangle, value: ^f64, lo, hi: f64, tint: rl.Color,
 
 // ---- Number field: drag to adjust, click to type ----
 
-Number_Format :: enum { Hertz, Decibels, Plain, Percent, Count, Signed_DB, Octave_Slope }
+Number_Format :: enum { Hertz, Decibels, Plain, Percent, Count, Signed_DB, Octave_Slope, Limit_DB }
 
 format_number :: proc(v: f64, format: Number_Format) -> string {
 	switch format {
@@ -1093,6 +1093,8 @@ format_number :: proc(v: f64, format: Number_Format) -> string {
 		return fmt.tprintf("%.0f", v)
 	case .Percent:
 		return fmt.tprintf("%.0f %%", v)
+	case .Limit_DB: // both ways
+		return fmt.tprintf("±%.1f dB", v)
 	case .Octave_Slope:
 		shown := math.round(v * 100) / 100
 		if shown == 0 { return "0.00 dB/oct" }

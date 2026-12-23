@@ -671,8 +671,8 @@ draw_curves :: proc(plot: rl.Rectangle) {
 			if measured[side] != nil { db += dsp.curve_at(measured[side], f) }
 			points[i] = {x, graph_y(plot, db)}
 		}
-		color := theme.result if side == front else fade(theme.result, 0.5)
-		if app.bypass { color = theme.faint }
+		// Bypassed it is only dimmed, because the reference is grey.
+		color := fade(theme.result, (1 if side == front else 0.5) * (0.45 if app.bypass else 1))
 		rl.DrawSplineLinear(raw_data(points[:]), i32(count), 2.4, color)
 	}
 
