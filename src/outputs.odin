@@ -109,13 +109,15 @@ keep_shared :: proc(monitor: audio.Monitor) -> audio.Monitor {
 	next_check: f64,
 	there:      [OUTPUTS]bool, // the device was connected at the last check
 	known:      bool, // `there` is filled in
-	gone:       int, // checks in a row without the device in use
+	present_at: f64, // when the device in use was last there
 	back:       int, // the output that was in use before EQ switched by itself
 }
 
 // Switches to an output when its device appears, and away from one whose device is gone.
 follow_devices_update :: proc() {
-	INTERVAL :: 2.0 // seconds
+	INTERVAL :: 0.9 // seconds; less than the second between two updates while the window is hidden
+	// A device that changes its sample rate also vanishes for a moment.
+	PATIENCE :: 1.5
 	if !app.follow_devices { following = {}; return }
 	if rl.GetTime() < following.next_check || app.dialog == .Blind || app.dialog == .Balance { return }
 	following.next_check = rl.GetTime() + INTERVAL
@@ -130,20 +132,19 @@ follow_devices_update :: proc() {
 	}
 	before := following.there if following.known else there
 	following.there, following.known = there, true
-	following.gone = 0 if there[app.slot] else following.gone + 1
+	if there[app.slot] || before[app.slot] { following.present_at = rl.GetTime() }
 	from := app.slot
-	to := output_to_follow(devices, before, there, from, following.back, following.gone)
+	to := output_to_follow(devices, before, there, from, following.back, rl.GetTime() - following.present_at >= PATIENCE)
 	if to == from { return }
-	following.back, following.gone = from, 0
+	following.back, following.present_at = from, rl.GetTime()
 	switch_output(to)
 }
 
-// The output to use now. `gone` counts the checks since the device of `current` was last there: one
-// alone means little, because a device that changes its sample rate also vanishes for a moment.
+// The output to use now. `gone` says that the device of `current` has been away for good.
 @(private="file")
-output_to_follow :: proc(devices: [OUTPUTS]string, before, there: [OUTPUTS]bool, current, back, gone: int) -> int {
+output_to_follow :: proc(devices: [OUTPUTS]string, before, there: [OUTPUTS]bool, current, back: int, gone: bool) -> int {
 	for now, i in there { if now && !before[i] && devices[i] != devices[current] { return i } }
-	if gone < 2 { return current }
+	if !gone { return current }
 	if there[back] { return back }
 	for now, i in there { if now { return i } }
 	return current
