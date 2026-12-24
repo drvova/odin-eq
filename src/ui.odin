@@ -659,15 +659,20 @@ glow :: proc(r: rl.Rectangle, radius: f32, color: rl.Color) {
 }
 
 // Fades from the edge of `r` over `reach`: outwards, or inwards when it is negative, by no
-// more than the radius.
+// more than the radius. Light `from_above` fades towards the sides, and leaves out the lower half.
 @(private="file")
-feather :: proc(r: rl.Rectangle, radius, reach: f32, color: rl.Color) {
+feather :: proc(r: rl.Rectangle, radius, reach: f32, color: rl.Color, from_above := false) {
 	BANDS, CORNER :: 4, 11 // points to a corner of a perimeter
 	strength :: proc(color: rl.Color, band: int) -> rl.Color {
 		left := 1 - f32(band) / BANDS
 		return {color.r, color.g, color.b, u8(f32(color.a) * left * left)}
 	}
-	point :: proc(p: rl.Vector2, c: rl.Color) { rlgl.Color4ub(c.r, c.g, c.b, c.a); rlgl.Vertex2f(p.x, p.y) }
+	point :: proc(edge, outwards: rl.Vector2, away: f32, c: rl.Color, from_above: bool) {
+		alpha := f32(c.a) * (max(-outwards.y, 0) if from_above else 1)
+		rlgl.Color4ub(c.r, c.g, c.b, u8(alpha))
+		p := edge + outwards * away
+		rlgl.Vertex2f(p.x, p.y)
+	}
 	rlgl.SetTexture(rlgl.GetTextureIdDefault())
 	rlgl.Begin(rlgl.QUADS)
 	edge, outwards := perimeter(r, radius), directions()
@@ -679,10 +684,10 @@ feather :: proc(r: rl.Rectangle, radius, reach: f32, color: rl.Color) {
 			// Every other point of a corner is enough for a soft edge.
 			corner_end := i % CORNER == CORNER - 1
 			next := (i + (1 if corner_end else 2)) % len(edge)
-			point(edge[i] + outwards[i] * far, far_color)
-			point(edge[i] + outwards[i] * near, near_color)
-			point(edge[next] + outwards[next] * near, near_color)
-			point(edge[next] + outwards[next] * far, far_color)
+			point(edge[i], outwards[i], far, far_color, from_above)
+			point(edge[i], outwards[i], near, near_color, from_above)
+			point(edge[next], outwards[next], near, near_color, from_above)
+			point(edge[next], outwards[next], far, far_color, from_above)
 			i += 1 if corner_end else 2
 		}
 	}
@@ -702,7 +707,7 @@ cast_shadow :: proc(r: rl.Rectangle, radius, drop, reach, strength: f32) {
 // The light that the top edge of `area` catches on the panel above it.
 @(private="file")
 shine_above :: proc(area: rl.Rectangle, radius, reach, strength: f32) {
-	feather({area.x, area.y - 1, area.width, area.height / 2}, min(radius, area.height / 4), reach, fade(rl.WHITE, strength))
+	feather({area.x, area.y - 1, area.width, area.height}, radius, reach, fade(rl.WHITE, strength), from_above = true)
 }
 
 // What a key does to the panel it sits in: light above it, a shadow below, a seam around it.
@@ -954,7 +959,7 @@ sliding_switch :: proc(id: Id, track: rl.Rectangle, on, hot: bool) {
 	if warm > 0 { rounded(inset(track, -3, -3), fade(rl.ColorLerp(theme.muted, theme.accent, t), 0.25 * warm), round + 3) }
 	if t < 1 { sunken(track, round) }
 	if t > 0 { raised(track, rl.ColorLerp(theme.well, theme.accent, t), round, down = true) }
-	raised_disc({track.x + round + (track.width - track.height) * t, track.y + round}, round * 0.75, rl.ColorLerp(theme.muted, theme.accent_ink, t))
+	raised_disc({track.x + round + (track.width - track.height) * t, track.y + round}, round * 0.75, rl.ColorLerp(theme.muted, theme.well, t))
 }
 
 toggle :: proc(id: Id, r: rl.Rectangle, value: ^bool, label: string) -> bool {

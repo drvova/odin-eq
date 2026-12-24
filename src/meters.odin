@@ -112,7 +112,10 @@ draw_correlation :: proc(r: rl.Rectangle) {
 	middle := bar.x + bar.width / 2
 	if m.heard {
 		at := middle + bar.width / 2 * f32(clamp(m.correlation, -1, 1))
-		rl.DrawRectangleRec({min(middle, at), bar.y + 1, abs(at - middle), bar.height - 2}, color)
+		// Round only where it ends, like the bar around it.
+		fill := rl.Rectangle{min(middle, at), bar.y + 1, abs(at - middle), bar.height - 2}
+		rounded(fill, color, fill.height / 2)
+		rl.DrawRectangleRec({(middle + min(middle, at)) / 2, fill.y, fill.width / 2, fill.height}, color)
 	}
 	rl.DrawRectangleRec({middle - 0.5, bar.y - 2, 1, bar.height + 4}, theme.muted)
 	for label, i in ([3]string{"−1", "0", "+1"}) {
@@ -137,7 +140,7 @@ draw_history :: proc(r: rl.Rectangle, samples: ^[audio.TAP_FRAMES]dsp.Frame) {
 		m.next = (m.next + 1) % COLUMNS
 		changed = true
 	}
-	colors := [3]rl.Color{theme.well, theme.accent, theme.result}
+	colors := [3]rl.Color{fade(theme.accent, 0), theme.accent, theme.result} // silence lets the recess show
 	if m.texture.id == 0 || changed || colors != m.colors {
 		m.colors = colors
 		for &line, y in m.pixels {
@@ -149,18 +152,20 @@ draw_history :: proc(r: rl.Rectangle, samples: ^[audio.TAP_FRAMES]dsp.Frame) {
 		if m.texture.id == 0 {
 			m.texture = rl.LoadTextureFromImage({data = &m.pixels, width = COLUMNS, height = ROWS, mipmaps = 1, format = .UNCOMPRESSED_R8G8B8A8})
 			rl.SetTextureFilter(m.texture, .BILINEAR)
+			rl.SetTextureWrap(m.texture, .CLAMP) // or the newest column would show at the other end
 		} else { rl.UpdateTexture(m.texture, &m.pixels) }
 	}
 
 	text({r.x - 3, r.y + 4, 120, 24}, "HISTORY", theme.muted, .Label)
 	SCALE :: 26
-	plot := rl.Rectangle{r.x + SCALE, r.y + HEAD + 6, r.width - SCALE, r.height - HEAD - 12}
+	recess := rl.Rectangle{r.x + SCALE, r.y + HEAD + 6, r.width - SCALE, r.height - HEAD - 12}
+	plot := inset(recess, 3, 3)
 	at :: proc(plot: rl.Rectangle, freq: f64) -> f32 { return plot.y + plot.height * f32(1 - math.ln(freq / dsp.FREQ_MIN) / math.ln(f64(dsp.FREQ_MAX) / dsp.FREQ_MIN)) }
 	for label, i in ([3]string{"100", "1k", "10k"}) {
 		text({r.x - 4, at(plot, 100 * math.pow(10, f64(i))) - 8, SCALE, 16}, label, theme.muted, .Small, .Right)
 	}
+	sunken(recess, 6)
 	rl.DrawTexturePro(m.texture, {0, 0, COLUMNS, ROWS}, plot, {}, 0, rl.WHITE)
-	rl.DrawRectangleLinesEx(plot, 1, theme.border)
 	if !app.engine.running { text(plot, "Start EQ to see the music here", theme.muted, .Small, .Center) }
 	if hovered(plot) {
 		mouse := rl.GetMousePosition()

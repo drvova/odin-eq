@@ -820,14 +820,14 @@ levels :: proc(x, y, slider: f32) {
 @(private="file")
 monitor_buttons :: proc(x, y: f32) {
 	circle :: proc(id: Id, centre: rl.Vector2, on: bool, tip: string) -> (pressed: bool, ink: rl.Color) {
-		pressed = round_button(id, centre, 18, on, theme.tone, tip)
+		pressed = round_button(id, centre, 17, on, theme.tone, tip)
 		return pressed, rl.ColorLerp(theme.muted, theme.tone, lit_up(id, on))
 	}
-	centre := rl.Vector2{x + 35, y + 37}
+	centre := rl.Vector2{x + 35, y + 38} // level with the buttons beside them
 	pressed, ink := circle({"tone-open", 0}, centre, app.tone_open, "Find peaks and dips with a tone (T)")
 	icon(centre, .Search, ink)
 	if pressed { toggle_tone_panel() }
-	centre.y = y + 81
+	centre.y = y + 80
 	pressed, ink = circle({"crossfeed", 0}, centre, app.monitor.crossfeed, "Crossfeed: lets each ear hear a little of the other side")
 	text({centre.x - 18, centre.y - 18, 36, 36}, "XF", ink, .Label, .Center)
 	if pressed { app.dialog = .Crossfeed }
