@@ -589,11 +589,29 @@ gradient :: proc(area: rl.Rectangle, outer: []rl.Vector2, face: [2]rl.Color) {
 	rlgl.SetTexture(0)
 }
 
-// Shows which part of a list is in view; `overflow` is how much of it is not.
-scroll_mark :: proc(x, y, height, overflow, scroll: f32) {
-	length := height * height / (height + overflow)
-	rounded({x, y + (height - length) * scroll / overflow, 3, length}, fade(theme.muted, 0.5), 1.5)
+// Shows which part of a list is in view, and moves it by dragging or a click beside the thumb.
+// `overflow` is how much of the list is out of view; it must not be 0.
+scroll_bar :: proc(id: Id, x, y, height, overflow: f32, scroll: ^f32, in_menu := false) {
+	length := max(height * height / (height + overflow), 24)
+	travel := max(height - length, 1)
+	mouse, area := rl.GetMousePosition(), scroll_bar_area(x, y, height)
+	// An open menu keeps everything else from being hovered.
+	hot := rl.CheckCollisionPointRec(mouse, area) && ui.active == {} if in_menu else hovered(area)
+	if hot && rl.IsMouseButtonPressed(.LEFT) {
+		thumb := y + travel * scroll^ / overflow
+		if mouse.y < thumb || mouse.y > thumb + length { scroll^ = clamp((mouse.y - y - length / 2) / travel, 0, 1) * overflow }
+		ui.active, ui.press_pos, ui.press_value = id, mouse, f64(scroll^)
+	}
+	held := ui.active == id
+	if held { scroll^ = clamp(f32(ui.press_value) + (mouse.y - ui.press_pos.y) * overflow / travel, 0, overflow) }
+	warm := warmth(id, hot || held)
+	width := 3 + 2 * warm
+	rounded({x + (3 - width) / 2, y + travel * scroll^ / overflow, width, length}, fade(theme.muted, 0.5 + 0.4 * warm), width / 2)
 }
+
+// Wider than the bar, which would be hard to hit.
+@(private="file")
+scroll_bar_area :: proc(x, y, height: f32) -> rl.Rectangle { return {x - 3, y, 12, height} }
 
 // The gap between the modules of the window.
 GAP :: 8
@@ -1390,11 +1408,13 @@ menu_draw :: proc() {
 	outline(r, theme.border, 9)
 	mouse := rl.GetMousePosition()
 	list := inset(r, 0, 4)
+	SCROLL :: Id{"menu-scroll", 0}
+	on_bar := overflow > 0 && (ui.active == SCROLL || rl.CheckCollisionPointRec(mouse, scroll_bar_area(r.x + r.width - 6, list.y, list.height)))
 	rl.BeginScissorMode(i32(list.x), i32(list.y), i32(list.width), i32(list.height))
 	for item, i in ui.menu.items {
 		row := rl.Rectangle{r.x + 4, list.y + f32(i) * ROW - ui.menu_scroll, r.width - 8, ROW}
 		if row.y + ROW < list.y || row.y > list.y + list.height { continue }
-		hot := ui.menu_open && rl.CheckCollisionPointRec(mouse, row) && rl.CheckCollisionPointRec(mouse, list)
+		hot := ui.menu_open && !on_bar && rl.CheckCollisionPointRec(mouse, row) && rl.CheckCollisionPointRec(mouse, list)
 		if warm := warmth({"menu-row", i}, hot); warm > 0 { rounded(row, fade(theme.muted, 0.16 * warm), 5) } // not in the colour of the ticked item
 		if hot {
 			ui.cursor = .POINTING_HAND
@@ -1414,10 +1434,10 @@ menu_draw :: proc() {
 		}
 	}
 	if overflow > 0 {
-		scroll_mark(r.x + r.width - 6, list.y, list.height, overflow, ui.menu_scroll)
+		scroll_bar(SCROLL, r.x + r.width - 6, list.y, list.height, overflow, &ui.menu_scroll, in_menu = true)
 	}
 	rl.EndScissorMode()
-	if rl.IsMouseButtonPressed(.LEFT) || rl.IsKeyPressed(.ESCAPE) { ui.menu_open = false }
+	if (rl.IsMouseButtonPressed(.LEFT) && !on_bar) || rl.IsKeyPressed(.ESCAPE) { ui.menu_open = false }
 }
 
 shadow :: proc(r: rl.Rectangle, radius: f32) {

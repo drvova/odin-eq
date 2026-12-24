@@ -199,7 +199,7 @@ draw_headphones_dialog :: proc(w, h: f32) {
 	}
 	ui.blocked = blocked
 	rl.EndScissorMode()
-	if overflow > 0 { scroll_mark(r.x + r.width - 10, list.y + 2, list.height - 4, overflow, find.scroll) }
+	if overflow > 0 { scroll_bar({"headphones-scroll", 0}, r.x + r.width - 10, list.y + 2, list.height - 4, overflow, &find.scroll) }
 
 	y = r.y + r.height - 52
 	count := fmt.tprintf("%d results. ", len(find.found)) if len(find.found) > 0 else ""

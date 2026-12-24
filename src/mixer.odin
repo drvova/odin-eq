@@ -179,7 +179,7 @@ mixer_list :: proc(r: rl.Rectangle) {
 	ui.blocked = blocked
 	if overflow == 0 { return }
 	rl.EndScissorMode()
-	scroll_mark(r.x + r.width + 10, list.y + 2, list.height - 4, overflow, app.mixer_scroll)
+	scroll_bar({"mixer-scroll", 0}, r.x + r.width + 10, list.y + 2, list.height - 4, overflow, &app.mixer_scroll)
 	if wheel := rl.GetMouseWheelMove(); over && !turned && wheel != 0 {
 		app.mixer_scroll = clamp(app.mixer_scroll - wheel * ROW, 0, overflow)
 		scrolled_until = rl.GetTime() + 0.6

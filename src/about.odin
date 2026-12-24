@@ -108,6 +108,7 @@ draw_about_dialog :: proc(w, h: f32) {
 	}
 	overflow := max(0, f32(len(rows)) * ROW - list.height)
 	if hovered(r) { scroll^ -= rl.GetMouseWheelMove() * ROW * 3 }
+	scroll^ += scroll_keys(ROW, list.height - ROW, overflow)
 	scroll^ = clamp(scroll^, 0, overflow)
 	rl.BeginScissorMode(i32(list.x), i32(list.y), i32(list.width), i32(list.height))
 	first := int(scroll^ / ROW)
@@ -120,7 +121,7 @@ draw_about_dialog :: proc(w, h: f32) {
 		text(at, row.text, theme.muted if row.style >= .Text else theme.text, .Body if row.style == .Title else .Small)
 	}
 	rl.EndScissorMode()
-	if overflow > 0 { scroll_mark(r.x + r.width - 10, list.y + 2, list.height - 4, overflow, scroll^) }
+	if overflow > 0 { scroll_bar({"about-scroll", about.page}, r.x + r.width - 10, list.y + 2, list.height - 4, overflow, scroll) }
 
 	y := r.y + r.height - 52
 	automatic := !app.update_by_hand
@@ -128,6 +129,21 @@ draw_about_dialog :: proc(w, h: f32) {
 	explain(automatically, "Once a day EQ asks GitHub for a new version. It downloads one in the background and installs it when EQ starts next, never while you listen")
 	if toggle({"about-automatic", 0}, automatically, &automatic, "Update automatically") { updates_by_hand(!automatic) }
 	if primary_button({"about-close", 0}, {r.x + r.width - 140, y, 120, 36}, "Done") { app.dialog = .None }
+}
+
+// How far the keys move a page of text. Holding one repeats it.
+@(private="file")
+scroll_keys :: proc(row, page, all: f32) -> f32 {
+	pressed :: proc(key: rl.KeyboardKey) -> bool { return rl.IsKeyPressed(key) || rl.IsKeyPressedRepeat(key) }
+	switch {
+	case pressed(.DOWN):      return row
+	case pressed(.UP):        return -row
+	case pressed(.PAGE_DOWN): return page
+	case pressed(.PAGE_UP):   return -page
+	case pressed(.HOME):      return -all
+	case pressed(.END):       return all
+	}
+	return 0
 }
 
 @(private="file")

@@ -482,7 +482,7 @@ band_list :: proc(r: rl.Rectangle) {
 	if above > 0 { fade_out({r.x + 6, list.y, r.width - 23, FADE}, back, theme.side, above, up = true) }
 	if below > 0 { fade_out({r.x + 6, list.y + list.height - FADE, r.width - 23, FADE}, back, theme.side, below) }
 	rl.EndScissorMode()
-	if overflow > 0 { scroll_mark(r.x + r.width - 16, list.y + 2, list.height - 6, overflow, app.list_scroll) }
+	if overflow > 0 { scroll_bar({"list-scroll", 0}, r.x + r.width - 16, list.y + 2, list.height - 6, overflow, &app.list_scroll) }
 	if remove >= 0 { remove_band(remove) }
 }
 
