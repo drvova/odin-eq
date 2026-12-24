@@ -67,7 +67,7 @@ top_bar :: proc(r: rl.Rectangle) {
 	preset, changed := app.presets[app.preset], preset_changed()
 	label := preset.name if preset.name != "" else "No preset"
 	explain({x - 56, y, field + 56, h}, "Presets: open, save or pick one")
-	choice, opened := dropdown({"preset", 0}, {x - 56, y, field + 56, h}, label, preset_items[:], boxed = true, lead = 64, divider = len(preset_actions))
+	choice, opened := dropdown({"preset", 0}, {x - 56, y, field + 56, h}, label, preset_items[:], boxed = true, lead = 64, divider = len(preset_actions), bins = len(preset_actions))
 	draw_response_thumbnail(thumbnail)
 	if opened { library_refresh() }
 	switch choice {
@@ -84,7 +84,9 @@ top_bar :: proc(r: rl.Rectangle) {
 	case 9: open_headphones()
 	case 10: back_up()
 	case 11: open_restore()
-	case:    library_open(app.library[choice - len(preset_actions)])
+	case:
+		name := app.library[choice - len(preset_actions)]
+		if ui.menu_binned { ask_to_delete(name) } else { library_open(name) }
 	}
 	x += field + 4
 	if icon_button({"save", 0}, {x, mid - 14, 28, 28}, .Save, "Save the changes (Ctrl+S)" if changed && preset.path != "" else "Save preset (Ctrl+S)", theme.accent if changed || preset.name == "" else theme.muted) { save_preset() }
@@ -1101,9 +1103,18 @@ status_bar :: proc(r: rl.Rectangle) {
 	METERS :: 300
 	right := r.x + r.width - 20
 	clipped := app.clip_until > rl.GetTime()
-	sunken({right - METERS + 18, mid - 11, 222, 22}, 5)
-	draw_led_meter({right - METERS + 24, mid - 7, 210, 4}, app.meter_in, app.peak_in.level, false)
-	draw_led_meter({right - METERS + 24, mid - 1, 210, 8}, app.meter_out, app.peak_out.level, clipped)
+	// The frame fits the lamps, whose number and size depend on the scaling, with one margin all around.
+	margin, thick, between := snap(5), snap(5), snap(2)
+	count, pitch, lamp_width := led_layout(212)
+	frame := rl.Rectangle{width = f32(count - 1) * pitch + lamp_width + 2 * margin, height = 2 * (thick + margin) + between}
+	frame.x, frame.y = snap(right - METERS + 240 - frame.width), snap(mid - frame.height / 2)
+	ui.narrow = true
+	sunken(frame, 5)
+	ui.narrow = false
+	leds := rl.Rectangle{frame.x + margin, frame.y + margin, 212, thick}
+	draw_led_meter(leds, app.meter_in, app.peak_in.level, false)
+	leds.y += thick + between
+	draw_led_meter(leds, app.meter_out, app.peak_out.level, clipped)
 	peak := 20 * math.log10(f64(max(app.peak_out.level, 1e-6))) // the held one: the live level changes too fast to read
 	if clipped {
 		badge := rl.Rectangle{right - 42, mid - 9, 42, 18}
@@ -1119,11 +1130,16 @@ status_bar :: proc(r: rl.Rectangle) {
 	light := theme.warn if app.block.active || app.block.waiting || needs_routing else (theme.good if e.running else theme.faint)
 
 	area := rl.Rectangle{r.x + 38, r.y, right - METERS - r.x - 58, r.height}
-	if needs_routing {
+	off := !audio_wanted()
+	if needs_routing || off { // beside every message, also "Opened …", or a preset seems to do nothing
 		WIDTH :: 136
 		send := rl.Rectangle{area.x + area.width - WIDTH, r.y + 4, WIDTH, r.height - 8}
-		if hovered(send) { tooltip("Set the Windows output for you, and set it back when EQ stops") }
-		if button({"route", 0}, send, "Send apps to EQ") { route_now() }
+		if off {
+			if button({"start", 0}, send, "Start EQ") { start_audio() }
+		} else {
+			if hovered(send) { tooltip("Set the Windows output for you, and set it back when EQ stops") }
+			if button({"route", 0}, send, "Send apps to EQ") { route_now() }
+		}
 		area.width -= WIDTH + 12
 	}
 	healthy := e.running && !needs_routing && !app.block.active && app.message == ""
@@ -1173,26 +1189,32 @@ engine_status :: proc() -> (string, rl.Color) {
 	case app.block.active, app.block.waiting:
 		return block_status(), theme.warn
 	case !app.engine.running:
-		return "Stopped. Capture an unused device, play to your headphones, then press the power button.", theme.muted
+		return "EQ is off, so presets and bands do not change what you hear.", theme.warn
 	case !source_is_default():
 		return "Running, but apps are not playing through EQ yet.", theme.warn
 	}
 	return "Running", theme.text
 }
 
+// Whole screen pixels, so that every bar and gap is as wide as the next. They rarely fill `width`.
+@(private="file")
+led_layout :: proc(width: f32) -> (count: int, pitch, bar: f32) {
+	pitch, bar = snap(3), snap(2)
+	return int(width / pitch), pitch, bar
+}
+
 draw_led_meter :: proc(r: rl.Rectangle, peak, held: f32, clipped: bool) {
 	FLOOR :: -60.0
 	db := 20 * math.log10(max(peak, 1e-6))
-	// Whole screen pixels, so that every bar and gap is as wide as the next.
-	pitch, bar := snap(3), snap(2)
-	count := int(r.width / pitch)
+	area := on_pixels(r)
+	count, pitch, bar := led_layout(area.width)
 	// The last bar that this level lights, or -1.
 	mark := min(int(math.floor((20 * math.log10(max(held, 1e-6)) / -FLOOR + 1) * f32(count) + 0.5)), count) - 1
 	for i in 0 ..< count {
 		at := FLOOR * (1 - (f32(i) + 0.5) / f32(count))
 		color := theme.danger if at > -4 else (theme.warn if at > -12 else theme.good)
 		lit := db >= at || (clipped && at > -4) || i == mark
-		rl.DrawRectangleRec({r.x + f32(i) * pitch, r.y, bar, r.height}, color if lit else fade(color, 0.2))
+		rl.DrawRectangleRec({area.x + f32(i) * pitch, area.y, bar, area.height}, color if lit else fade(color, 0.2))
 	}
 }
 

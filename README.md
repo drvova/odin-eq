@@ -351,7 +351,8 @@ It asks for a new file when the original is a PDF or has lines EQ could not read
 in it is lost.
 
 The preset menu lists the presets in one folder. *Preset folder* changes it; a folder in
-OneDrive or Dropbox shares your presets between computers.
+OneDrive or Dropbox shares your presets between computers. The bin beside a preset deletes it, after asking.
+Its file goes to the Recycle Bin.
 
 **Back up everything**, in the preset menu, puts your settings, outputs, EQ, hot keys and presets into one zip file, with
 copies of the measurements, targets and convolution filters in use. *Restore a backup* brings them back, also on another computer. Your presets there

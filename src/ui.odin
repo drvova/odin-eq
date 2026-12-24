@@ -157,6 +157,7 @@ Menu :: struct {
 	right_aligned: bool,
 	selected: int, // the item in use now, or -1
 	divider:  int, // the item with a line above it, or 0
+	bins:     int, // the first of the items that can be deleted, or 0
 }
 
 UI :: struct {
@@ -185,6 +186,7 @@ UI :: struct {
 	menu_scroll:   f32,
 	menu_seen:     bool,
 	menu_result:   int,
+	menu_binned:   bool, // its bin was clicked, not the item itself
 	menu_result_of: Id,
 
 	frozen:        bool, // drags change nothing, and set `refused` instead
@@ -1347,7 +1349,7 @@ edit_text :: proc(r, inner: rl.Rectangle, align: Align, value: ^f64, lo, hi: f64
 
 // Opens a menu below (or above) `r` when it is pressed; the caller draws the control.
 // Returns the chosen item in the frame after it was clicked, otherwise -1.
-menu :: proc(id: Id, r: rl.Rectangle, items: []string, right_align := false, selected := -1, divider := 0) -> (choice: int, opened, hot: bool) {
+menu :: proc(id: Id, r: rl.Rectangle, items: []string, right_align := false, selected := -1, divider := 0, bins := 0) -> (choice: int, opened, hot: bool) {
 	choice = -1
 	if ui.menu_result_of == id {
 		choice = ui.menu_result
@@ -1368,16 +1370,17 @@ menu :: proc(id: Id, r: rl.Rectangle, items: []string, right_align := false, sel
 		ui.menu.right_aligned = right_align
 		ui.menu.selected = selected
 		ui.menu.divider = divider
+		ui.menu.bins = bins
 	}
 	return
 }
 
 // `lead` is the space before the text; the caller may draw there afterwards.
-dropdown :: proc(id: Id, r: rl.Rectangle, current: string, items: []string, boxed := false, color := rl.Color{}, lead: f32 = 8, divider := 0) -> (choice: int, opened: bool) {
+dropdown :: proc(id: Id, r: rl.Rectangle, current: string, items: []string, boxed := false, color := rl.Color{}, lead: f32 = 8, divider := 0, bins := 0) -> (choice: int, opened: bool) {
 	selected := -1
 	for item, i in items { if item == current { selected = i } }
 	hot: bool
-	choice, opened, hot = menu(id, r, items, selected = selected, divider = divider)
+	choice, opened, hot = menu(id, r, items, selected = selected, divider = divider, bins = bins)
 	warm := warmth(id, hot)
 	if boxed {
 		sunken(r, 7, warm)
@@ -1401,7 +1404,9 @@ menu_draw :: proc() {
 	width := a.width
 	WIDEST :: 480 // file names can be longer than the window
 	TICK :: 24 // room for the tick after the selected item
-	for item, i in ui.menu.items { width = max(width, min(text_width(item) + 32 + (TICK if i == ui.menu.selected else 0), WIDEST)) }
+	BIN :: 28
+	has_bin :: proc(i: int) -> bool { return ui.menu.bins > 0 && i >= ui.menu.bins }
+	for item, i in ui.menu.items { width = max(width, min(text_width(item) + 32 + (TICK if i == ui.menu.selected else 0) + (BIN if has_bin(i) else 0), WIDEST)) }
 	x := a.x + (a.width - width if ui.menu.right_aligned else 0)
 	r := rl.Rectangle{clamp(x, 4, ui.width - width - 4), a.y + a.height + 4, width, f32(len(ui.menu.items)) * ROW + 8}
 	below, above := ui.height - r.y - 4, a.y - 8
@@ -1425,17 +1430,23 @@ menu_draw :: proc() {
 		if row.y + ROW < list.y || row.y > list.y + list.height { continue }
 		hot := ui.menu_open && !on_bar && rl.CheckCollisionPointRec(mouse, row) && rl.CheckCollisionPointRec(mouse, list)
 		if warm := warmth({"menu-row", i}, hot); warm > 0 { rounded(row, fade(theme.muted, 0.16 * warm), 5) } // not in the colour of the ticked item
+		bin := rl.Rectangle{row.x + row.width - BIN - 6, row.y, BIN, ROW}
+		on_bin := hot && has_bin(i) && rl.CheckCollisionPointRec(mouse, bin)
 		if hot {
 			ui.cursor = .POINTING_HAND
 			if rl.IsMouseButtonPressed(.LEFT) {
-				ui.menu_result = i
+				ui.menu_result, ui.menu_binned = i, on_bin
 				ui.menu_result_of = ui.menu.owner
 			}
 		}
 		if i > 0 && i == ui.menu.divider { rl.DrawRectangleRec({row.x + 12, snap(row.y), row.width - 24, 1}, theme.border) }
 		label := inset(row, 12, 0)
+		if has_bin(i) {
+			icon({bin.x + BIN / 2, row.y + ROW / 2}, .Trash, rl.ColorLerp(theme.faint, theme.danger, warmth({"menu-bin", i}, on_bin)), 14)
+			label.width -= BIN
+		}
 		if i == ui.menu.selected {
-			icon({row.x + row.width - 18, row.y + ROW / 2}, .Check, theme.accent, 14)
+			icon({label.x + label.width - 6, row.y + ROW / 2}, .Check, theme.accent, 14)
 			label.width -= TICK
 			text_fitted(label, item, theme.accent)
 		} else {
@@ -1486,6 +1497,7 @@ draw_dialog :: proc(w, h: f32) {
 	case .Balance:        draw_balance_dialog(w, h)
 	case .About:          draw_about_dialog(w, h)
 	case .Restore:        draw_restore_dialog(w, h)
+	case .Delete_Preset:  draw_delete_preset_dialog(w, h)
 	}
 }
 

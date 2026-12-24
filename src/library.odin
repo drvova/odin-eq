@@ -39,8 +39,7 @@ library_refresh :: proc() {
 }
 
 library_open :: proc(name: string) -> (ok: bool) {
-	path, _ := os.join_path({preset_folder(), strings.concatenate({name, ".txt"}, context.temp_allocator)}, context.temp_allocator)
-	return load_preset(path)
+	return load_preset(library_path(name))
 }
 
 // The preset that is `step` places further in the folder, from the start again after the last.
@@ -52,6 +51,59 @@ library_step :: proc(step: int) {
 	if !found { at = -1 if step > 0 else count }
 	// Past any that do not open, or it would try the same one for ever.
 	for n in 1 ..= count { if library_open(app.library[(at + step * n) %% count]) { return } }
+}
+
+@(private="file") deleting: string // owned; the preset that the dialog asks about
+
+ask_to_delete :: proc(name: string) {
+	set_string(&deleting, name)
+	app.dialog = .Delete_Preset
+}
+
+@(private="file")
+library_path :: proc(name: string) -> string {
+	path, _ := os.join_path({preset_folder(), strings.concatenate({name, ".txt"}, context.temp_allocator)}, context.temp_allocator)
+	return path
+}
+
+draw_delete_preset_dialog :: proc(w, h: f32) {
+	in_use := strings.equal_fold(app.presets[app.preset].path, library_path(deleting))
+	r := dialog_frame("Delete this preset?", w, h, 460, 200 if in_use else 178)
+	x, width := r.x + 20, r.width - 40
+	text_fitted({x, r.y + 52, width, 22}, deleting)
+	message := "Its file goes to the Recycle Bin. It is in use, so the EQ is cleared too. Undo (Ctrl+Z) brings the bands back." if in_use else "Its file goes to the Recycle Bin."
+	text_wrapped({x, r.y + 78, width, 20}, message, theme.muted, .Small)
+	y := r.y + r.height - 52
+	if button({"delete-cancel", 0}, {x, y, 120, 36}, "Cancel") { app.dialog = .None }
+	if primary_button({"delete-apply", 0}, {r.x + r.width - 140, y, 120, 36}, "Delete") {
+		app.dialog = .None
+		delete_preset(deleting, in_use)
+	}
+}
+
+@(private="file")
+delete_preset :: proc(name: string, in_use: bool) {
+	path := library_path(name)
+	if os.exists(path) && !recycle(path) { warn("%s could not be deleted.", name); return }
+	if in_use { reset_eq() }
+	// Saving must not write the file again without asking for a name.
+	for &p in app.presets { if strings.equal_fold(p.path, path) { set_string(&p.path, "") } }
+	for &entry in app.app_presets { if strings.equal_fold(entry.preset, name) { set_string(&entry.preset, "") } }
+	library_refresh()
+	note("Deleted %s. It is in the Recycle Bin.", name)
+}
+
+@(private="file")
+recycle :: proc(path: string) -> bool {
+	names := win.utf8_to_utf16(strings.concatenate({path, "\x00"}, context.temp_allocator), context.temp_allocator) // a list, so it ends with two zeros
+	operation := win.SHFILEOPSTRUCTW{
+		hwnd   = win.HWND(rl.GetWindowHandle()),
+		wFunc  = win.FO_DELETE,
+		pFrom  = cstring16(raw_data(names)),
+		// Without questions, except when a drive has no bin and the file would be gone for good.
+		fFlags = win.FOF_ALLOWUNDO | win.FOF_SILENT | win.FOF_NOCONFIRMATION | win.FOF_NOERRORUI | win.FOF_WANTNUKEWARNING,
+	}
+	return win.SHFileOperationW(&operation) == 0 && !operation.fAnyOperationsAborted && !os.exists(path)
 }
 
 choose_preset_folder :: proc() {
