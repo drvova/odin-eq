@@ -168,6 +168,7 @@ UI :: struct {
 	width, height: f32, // of the window, in logical pixels
 
 	blocked:       bool, // input swallowed while a dialog is shown
+	narrow:        bool, // in a row with little room above and below its controls, see NARROW
 	active:        Id,   // widget that captured the mouse
 	press_pos:     rl.Vector2,
 	press_value:   f64,
@@ -704,10 +705,13 @@ cast_shadow :: proc(r: rl.Rectangle, radius, drop, reach, strength: f32) {
 	feather(area, radius, reach, color)
 }
 
+// How far light and shadow reach in a narrow row. Further, they would smudge the edge of its module.
+@(private="file") NARROW :: 3
+
 // The light that the top edge of `area` catches on the panel above it.
 @(private="file")
 shine_above :: proc(area: rl.Rectangle, radius, reach, strength: f32) {
-	feather({area.x, area.y - 1, area.width, area.height}, radius, reach, fade(rl.WHITE, strength), from_above = true)
+	feather({area.x, area.y - 1, area.width, area.height}, radius, min(reach, NARROW) if ui.narrow else reach, fade(rl.WHITE, strength), from_above = true)
 }
 
 // What a key does to the panel it sits in: light above it, a shadow below, a seam around it.
@@ -715,7 +719,7 @@ shine_above :: proc(area: rl.Rectangle, radius, reach, strength: f32) {
 seat :: proc(r: rl.Rectangle, radius: f32, down := false) {
 	area := on_pixels(r)
 	if !down { shine_above(area, radius, 9, theme.shine) }
-	cast_shadow(r, radius, 2 if down else 4, 5 if down else 9, theme.shadow)
+	if ui.narrow { cast_shadow(r, radius, 1, NARROW, theme.shadow) } else { cast_shadow(r, radius, 2 if down else 4, 5 if down else 9, theme.shadow) }
 	rounded(inset(area, -1.5, -1.5), fade(rl.BLACK, theme.seam), radius + 1.5)
 }
 

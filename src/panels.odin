@@ -876,6 +876,8 @@ LISTEN_HEIGHT :: 38 + GAP
 listen_row :: proc(area: rl.Rectangle) {
 	r := inset(area, GAP, GAP / 2)
 	module(r, theme.dock)
+	ui.narrow = true
+	defer ui.narrow = false
 	H :: 28
 	y := r.y + (r.height - H) / 2
 
@@ -973,6 +975,8 @@ tone_row :: proc(r: rl.Rectangle) {
 	r = inset(r, GAP, GAP / 2)
 	module(r, theme.dock)
 	module_head(r)
+	ui.narrow = true
+	defer ui.narrow = false
 	t := &app.tone
 	H :: 30
 	mid := r.y + (HEAD + r.height) / 2 // of the part below the titles
