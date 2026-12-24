@@ -1573,6 +1573,6 @@ draw_settings_dialog :: proc(w, h: f32) {
 	if button({"settings-crossfeed", 0}, {x, y, 97, 36}, "Crossfeed…") { app.dialog = .Crossfeed }
 	if button({"settings-shortcuts", 0}, {x + 105, y, 97, 36}, "Shortcuts…") { app.dialog = .Shortcuts }
 	if button({"settings-phone", 0}, {x + 210, y, 97, 36}, "Phone…") { app.dialog = .Phone }
-	if button({"settings-about", 0}, {x + 315, y, 97, 36}, "About…") { app.dialog = .About }
+	if button({"settings-about", 0}, {x + 315, y, 97, 36}, "About…", on = updates_available() != nil) { open_about() }
 	if primary_button({"settings-close", 0}, {x + 420, y, 96, 36}, "Done") { app.dialog = .None }
 }

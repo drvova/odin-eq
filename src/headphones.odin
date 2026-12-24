@@ -3,23 +3,13 @@ package main
 import "core:fmt"
 import "core:os"
 import "core:strings"
-import "core:sync"
-import "core:thread"
 import "core:time"
-import win "core:sys/windows"
 import rl "vendor:raylib"
 
 import "dsp"
 
-foreign import urlmon "system:Urlmon.lib"
-
-@(default_calling_convention="system", private="file")
-foreign urlmon {
-	URLDownloadToFileW :: proc(caller: rawptr, url, file: win.LPCWSTR, reserved: u32, callback: rawptr) -> win.HRESULT ---
-}
-
 // Finds a headphone among the results of the AutoEq project on GitHub, and opens its EQ or its
-// measurement. This is the only part of EQ that uses the internet, and only while its dialog is used.
+// measurement. It uses the internet only while its dialog is used.
 
 @(private="file") SITE :: "https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/results/"
 @(private="file") UNPUBLISHED :: "crinacle" // AutoEq has only the finished EQ for this source, about a quarter of the list
@@ -31,12 +21,9 @@ Fetch_Kind :: enum { Index, Preset, Curve, Target }
 
 @(private="file")
 fetch: struct {
-	worker:    ^thread.Thread,
-	done:      bool, // atomic; from here on the worker touches nothing
-	kind:      Fetch_Kind,
-	entry:     int, // of `find.list`
-	url, file: string, // owned
-	data:      []byte, // owned; nil when it failed
+	using download: Download,
+	kind:           Fetch_Kind,
+	entry:          int, // of `find.list`
 }
 
 @(private="file")
@@ -63,11 +50,8 @@ open_headphones :: proc() {
 
 // Called every frame, also after the dialog has closed.
 headphones_update :: proc() {
-	if fetch.worker == nil || !sync.atomic_load(&fetch.done) { return }
-	thread.destroy(fetch.worker)
-	fetch.worker = nil
-	data := fetch.data
-	fetch.data = nil
+	data, finished := download_take(&fetch.download)
+	if !finished { return }
 	switch fetch.kind {
 	case .Index:
 		path, _ := session_path(INDEX_FILE)
@@ -158,24 +142,9 @@ search :: proc() {
 
 @(private="file")
 fetch_start :: proc(kind: Fetch_Kind, url: string, entry := 0) {
-	file, ok := session_path("download.tmp")
-	if fetch.worker != nil || !ok { return }
-	set_string(&fetch.url, url)
-	set_string(&fetch.file, file)
-	fetch.kind, fetch.entry, fetch.done = kind, entry, false
+	if !download_start(&fetch.download, url, "download.tmp") { return }
+	fetch.kind, fetch.entry = kind, entry
 	find.failed = false
-	fetch.worker = thread.create_and_start(fetch_thread)
-}
-
-@(private="file")
-fetch_thread :: proc() {
-	defer sync.atomic_store(&fetch.done, true)
-	defer free_all(context.temp_allocator)
-	if URLDownloadToFileW(nil, win.utf8_to_wstring(fetch.url), win.utf8_to_wstring(fetch.file), 0, nil) >= 0 {
-		data, error := os.read_entire_file(fetch.file, context.allocator)
-		if error == nil && len(data) > 0 { fetch.data = data }
-	}
-	os.remove(fetch.file)
 }
 
 @(private="file")

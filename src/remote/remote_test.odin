@@ -159,3 +159,48 @@ a_request_counts_once :: proc(t: ^testing.T) {
 	for i in 0 ..< 300 { testing.expectf(t, !count_once(&c, i64(i)), "%d", i) }
 	testing.expect(t, count_highest(c) == 299)
 }
+
+@(test)
+versions_compare_by_number :: proc(t: ^testing.T) {
+	version, ok := version_parse("v1.10.2")
+	testing.expect(t, ok && version == {1, 10, 2})
+	for bad in ([]string{"", "1.2", "1.2.3.4", "v1.2.x", "1.2.-3", "1..3", "latest"}) {
+		_, ok = version_parse(bad)
+		testing.expectf(t, !ok, "%q", bad)
+	}
+	testing.expect(t, version_newer({1, 10, 0}, {1, 9, 9}) && version_newer({2, 0, 0}, {1, 9, 9}))
+	testing.expect(t, !version_newer({1, 2, 3}, {1, 2, 3}) && !version_newer({1, 2, 9}, {1, 3, 0}))
+}
+
+@(test)
+releases_are_sorted_and_only_safe_files_count :: proc(t: ^testing.T) {
+	SUM :: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	ASSET :: `"assets":[{"name":"setup.exe","size":5,"digest":"sha256:` + SUM + `","browser_download_url":"https://good/`
+	list, ok := releases_parse(transmute([]byte)string(`[
+		{"tag_name":"v1.2.0","body":"old","published_at":"2026-01-02T03:04:05Z","draft":false,"prerelease":false,"assets":[]},
+		{"tag_name":"v1.10.0","body":null,"published_at":"2026-02-02T03:04:05Z",` + ASSET + `setup.exe"}]},
+		{"tag_name":"v1.11.0","draft":true,` + ASSET + `setup.exe"}]},
+		{"tag_name":"v1.12.0","prerelease":true,` + ASSET + `setup.exe"}]},
+		{"tag_name":"nightly",` + ASSET + `setup.exe"}]},
+		{"tag_name":"v1.3.0","assets":[{"name":"setup.exe","digest":"sha256:` + SUM + `","browser_download_url":"https://evil/setup.exe"}]},
+		{"tag_name":"v1.4.0","assets":[{"name":"setup.exe","digest":null,"browser_download_url":"https://good/setup.exe"}]}
+	]`), "https://good/", "setup.exe", context.temp_allocator)
+	testing.expect(t, ok && len(list) == 4)
+	testing.expect(t, list[0].version == {1, 10, 0} && list[0].file == "https://good/setup.exe" && list[0].sha256 == SUM && list[0].date == "2026-02-02")
+	testing.expect(t, list[1].version == {1, 4, 0} && list[1].file == "")
+	testing.expect(t, list[2].version == {1, 3, 0} && list[2].file == "")
+	testing.expect(t, list[3].version == {1, 2, 0} && list[3].file == "" && list[3].notes[0].text == "old")
+	for bad in ([]string{"", "[]", "<html>", `{"message":"API rate limit exceeded"}`}) {
+		_, ok = releases_parse(transmute([]byte)bad, "https://good/", "setup.exe", context.temp_allocator)
+		testing.expectf(t, !ok, "%q", bad)
+	}
+}
+
+@(test)
+release_notes_become_plain_lines :: proc(t: ^testing.T) {
+	notes := notes_parse("**The setup file of this version is no longer offered.**\r\n\r\nNew since 1.1.0:\r\n\r\n**Control**\r\n- **Mixer** (V). See [the terms](https://x/y) and `Ctrl+Q`.\n- a [b\n## Sound\n\nDownload `odin-eq-setup.exe` and run it.\n\nSHA-256: `00`", context.temp_allocator)
+	expected := []Note{{.Text, "New since 1.1.0:"}, {.Heading, "Control"}, {.Item, "Mixer (V). See the terms and Ctrl+Q."}, {.Item, "a [b"}, {.Heading, "Sound"}}
+	testing.expect_value(t, len(notes), len(expected))
+	for note, i in notes { testing.expect_value(t, note, expected[i]) }
+	testing.expect(t, len(notes_parse("", context.temp_allocator)) == 0)
+}

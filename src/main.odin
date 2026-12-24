@@ -88,6 +88,7 @@ App :: struct {
 	flyout_wants:    Flyout_Wish, // carried out once drawing is over
 	close_quits:     bool, // else closing the window leaves EQ in the background
 	background_told: bool, // that it does so
+	update_by_hand:  bool, // else new versions install by themselves; see updates.odin
 	compare:         Comparison,
 	tone:            audio.Tone,
 	tone_open:       bool,
@@ -174,12 +175,14 @@ revision: int
 
 main :: proc() {
 	removing := slice.contains(os.args, UNINSTALL_FLAG)
-	if INSTALLER || removing { wizard_run(removing); return }
-	run_app(minimized = slice.contains(os.args, MINIMIZED_FLAG))
+	minimized := slice.contains(os.args, MINIMIZED_FLAG)
+	if INSTALLER || removing { wizard_run(removing, slice.contains(os.args, UPDATE_FLAG) && !removing, minimized); return }
+	run_app(minimized)
 }
 
 run_app :: proc(minimized: bool) {
 	if show_running_instance() { return }
+	if updates_install_waiting(minimized) { return }
 	rl.SetTraceLogLevel(.WARNING)
 	enable_dpi_awareness()
 	flags := rl.ConfigFlags{.WINDOW_RESIZABLE, .WINDOW_HIGHDPI, .MSAA_4X_HINT, .VSYNC_HINT}
@@ -210,7 +213,8 @@ run_app :: proc(minimized: bool) {
 	defer audio.engine_destroy(app.engine)
 	defer plugins_destroy()
 
-	resume := session_load()
+	resume, last_version, first_start := session_load()
+	defer delete(last_version)
 	set_theme(app.light)
 	query_capabilities()
 	append(&app.history, Edit{app.eq, app.filter, app.preset})
@@ -233,6 +237,7 @@ run_app :: proc(minimized: bool) {
 	if minimized {
 		if app.close_quits { win.ShowWindow(win.HWND(rl.GetWindowHandle()), win.SW_SHOWMINNOACTIVE) } else { window_hide() }
 	}
+	updates_init(last_version, first_start)
 
 	was_focused := true
 	frame_rate: i32
@@ -246,6 +251,7 @@ run_app :: proc(minimized: bool) {
 		sleep_update()
 		record_update()
 		headphones_update()
+		updates_update()
 		focused := rl.IsWindowFocused()
 		// Half the rate is plenty for the meters while the user works elsewhere.
 		rate: i32 = 60 if focused || rl.IsCursorOnScreen() else 30

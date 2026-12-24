@@ -20,6 +20,7 @@ Page :: enum { Welcome, Location, Options, Confirm, Absent, Working, Failed, Fin
 wizard: struct {
 	page:     Page,
 	removing: bool,
+	updating: bool, // without asking anything
 	step:     int, // the one in progress
 	since:    f64, // when that step was first tried
 	retry_at: f64,
@@ -35,12 +36,13 @@ steps :: proc() -> []Step { return REMOVE_STEPS if wizard.removing else INSTALL_
 @(private="file")
 window_title :: proc(removing: bool) -> cstring { return WINDOW_TITLE + " Uninstall" if removing else WINDOW_TITLE + " Setup" }
 
-wizard_run :: proc(removing: bool) {
+// `updating` goes straight to work, out of sight if `minimized`, and starts EQ again in the same way.
+wizard_run :: proc(removing, updating, minimized: bool) {
 	win.CreateEventW(nil, true, false, win.L("Local\\OdinEQ.Setup")) // closed by Windows with the process
 	if win.GetLastError() == win.ERROR_ALREADY_EXISTS { return }
 	enable_dpi_awareness()
 	rl.SetTraceLogLevel(.WARNING)
-	rl.SetConfigFlags({.WINDOW_HIGHDPI, .MSAA_4X_HINT, .VSYNC_HINT})
+	rl.SetConfigFlags({.WINDOW_HIGHDPI, .MSAA_4X_HINT, .VSYNC_HINT} + ({.WINDOW_HIDDEN} if updating && minimized else {}))
 	rl.InitWindow(WIDTH, HEIGHT, window_title(removing))
 	defer rl.CloseWindow()
 	window_init_frame()
@@ -54,6 +56,8 @@ wizard_run :: proc(removing: bool) {
 	wizard.removing = removing
 	wizard.launch = !removing
 	if removing { wizard.page = .Confirm if install.previous.folder != "" else .Absent }
+	wizard.updating = updating && install.previous.folder != ""
+	if wizard.updating { begin_work() } else { rl.ClearWindowState({.WINDOW_HIDDEN}) }
 
 	for !wizard.quit {
 		// Stopping halfway would leave a partial installation, so closing waits for the end.
@@ -62,7 +66,8 @@ wizard_run :: proc(removing: bool) {
 		draw_wizard()
 		free_all(context.temp_allocator)
 	}
-	if wizard.page == .Finished && wizard.launch { launch_installed() }
+	// After a failed update the old copy is still there, and has to run again.
+	if wizard.updating || wizard.page == .Finished && wizard.launch { launch_installed(updating && minimized) }
 	install_finish()
 }
 
@@ -82,7 +87,7 @@ work :: proc() {
 	reached := f32(wizard.step) / f32(len(all))
 	wizard.shown = min(wizard.shown + rl.GetFrameTime() / FILL_SECONDS, reached)
 	if wizard.shown < reached { return }
-	if wizard.step == len(all) { wizard.page = .Finished; return }
+	if wizard.step == len(all) { wizard.page, wizard.quit = .Finished, wizard.updating; return }
 	if now < wizard.retry_at { return }
 	step := all[wizard.step]
 	if error := step.run(); error != "" {
@@ -90,6 +95,7 @@ work :: proc() {
 		if now - wizard.since > step.patience {
 			set_string(&wizard.error, error)
 			wizard.page = .Failed
+			rl.ClearWindowState({.WINDOW_HIDDEN})
 		}
 		return
 	}
@@ -272,7 +278,7 @@ absent_page :: proc(r, footer: rl.Rectangle) {
 @(private="file")
 working_page :: proc(r, footer: rl.Rectangle) {
 	all := steps()
-	y := heading(r, "Removing Odin EQ" if wizard.removing else "Installing Odin EQ", fmt.tprintf("%s…", all[min(wizard.step, len(all) - 1)].label))
+	y := heading(r, "Removing Odin EQ" if wizard.removing else ("Updating Odin EQ" if wizard.updating else "Installing Odin EQ"), fmt.tprintf("%s…", all[min(wizard.step, len(all) - 1)].label))
 	track := rl.Rectangle{r.x, y, r.width, 8}
 	sunken(inset(track, -2, -2), 6)
 	if wizard.shown > 0 { rounded({track.x, track.y, max(track.width * wizard.shown, 8), 8}, theme.accent, 4) }

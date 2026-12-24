@@ -464,6 +464,8 @@ Session :: struct {
 	light:          bool,
 	close_quits:    bool,
 	background_told: bool,
+	update_by_hand: bool,
+	version:        string, // of the EQ that saved this; "" up to 1.2.2
 	channel:        int,
 	export_without_headroom: bool,
 	spectrum:       bool,
@@ -619,6 +621,8 @@ session_save :: proc(only_changes := false) {
 		light       = app.light,
 		close_quits = app.close_quits,
 		background_told = app.background_told,
+		update_by_hand = app.update_by_hand,
+		version     = updates.version,
 		channel     = int(app.channel),
 		export_without_headroom = app.export_without_headroom,
 		spectrum    = app.spectrum,
@@ -660,7 +664,8 @@ session_save :: proc(only_changes := false) {
 }
 
 // Returns whether audio was running when the session was saved.
-session_load :: proc() -> (resume: bool) {
+// `version` is Session.version, owned; `first` means that nothing was saved yet.
+session_load :: proc() -> (resume: bool, version: string, first: bool) {
 	if path, ok := session_path("session.txt"); ok && os.exists(path) {
 		if data, err := os.read_entire_file(path, context.temp_allocator); err == nil {
 			app.eq, _ = dsp.preset_parse(string(data))
@@ -668,7 +673,7 @@ session_load :: proc() -> (resume: bool) {
 	}
 	app.eq.auto_preamp = true
 	path, ok := session_path("settings.json")
-	if !ok || !os.exists(path) { return false }
+	if !ok || !os.exists(path) { return false, "", true }
 	session: Session
 	data, err := os.read_entire_file(path, context.temp_allocator)
 	if err != nil || json.unmarshal(data, &session, allocator = context.temp_allocator) != nil {
@@ -679,7 +684,7 @@ session_load :: proc() -> (resume: bool) {
 		} else {
 			warn("Saved settings could not be read, so defaults are used.")
 		}
-		return false
+		return false, "", true
 	}
 	set_string(&app.source, session.source)
 	current, loaded := app.eq, true
@@ -710,6 +715,7 @@ session_load :: proc() -> (resume: bool) {
 	if session.osc.port >= 1024 && session.osc.port <= 65535 && session.osc.access >= .Off && session.osc.access <= .Network { app.osc = session.osc }
 	app.light = session.light
 	app.close_quits, app.background_told = session.close_quits, session.background_told
+	app.update_by_hand = session.update_by_hand
 	if session.channel >= 0 && session.channel < len(dsp.Channel) { app.channel = dsp.Channel(session.channel) }
 	app.export_without_headroom = session.export_without_headroom
 	app.spectrum, app.route = session.spectrum, session.route
@@ -723,5 +729,5 @@ session_load :: proc() -> (resume: bool) {
 	}
 	app.hidden = session.hidden // loading a curve shows it
 	app.graph.card_moved, app.graph.card_at = session.card_moved, session.card_at
-	return session.running
+	return session.running, strings.clone(session.version), false
 }

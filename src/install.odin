@@ -22,6 +22,7 @@ when INSTALLER {
 
 UNINSTALL_FLAG :: "--uninstall"
 MINIMIZED_FLAG :: "--minimized"
+UPDATE_FLAG    :: "--update" // the setup program updates without asking anything, then starts EQ
 
 @(private="file") PROGRAM_FILE  :: "eq.exe"
 @(private="file") UNINSTALL_KEY :: `Software\Microsoft\Windows\CurrentVersion\Uninstall\OdinEQ` // "Installed apps" in Windows
@@ -93,13 +94,22 @@ install_size_mb :: proc() -> f64 {
 	when INSTALLER { return f64(len(PROGRAM)) / (1 << 20) } else { return 0 }
 }
 
-launch_installed :: proc() {
-	win.ShellExecuteW(nil, "open", win.utf8_to_wstring(join(install.folder, PROGRAM_FILE)), nil, win.utf8_to_wstring(install.folder), win.SW_SHOWNORMAL)
+// Whether this program is the copy that the setup program put in place.
+installed_copy :: proc() -> bool {
+	folder := registry_text(UNINSTALL_KEY, "InstallLocation")
+	return folder != "" && strings.equal_fold(join(folder, PROGRAM_FILE), os.get_executable_path(context.temp_allocator) or_else "")
+}
+
+launch_installed :: proc(minimized: bool) {
+	win.ShellExecuteW(nil, "open", win.utf8_to_wstring(join(install.folder, PROGRAM_FILE)), MINIMIZED_FLAG if minimized else nil, win.utf8_to_wstring(install.folder), win.SW_SHOWNORMAL)
 }
 
 // The version from eq.rc.
-program_version :: proc() -> string {
-	path := win.utf8_to_wstring(os.get_executable_path(context.temp_allocator) or_else "")
+program_version :: proc() -> string { return file_version(os.get_executable_path(context.temp_allocator) or_else "") }
+
+// The same of another copy of this program.
+file_version :: proc(file: string) -> string {
+	path := win.utf8_to_wstring(file)
 	size := win.GetFileVersionInfoSizeW(path, nil)
 	if size == 0 { return "" }
 	info := make([]byte, size, context.temp_allocator)

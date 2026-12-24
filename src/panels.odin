@@ -136,7 +136,9 @@ top_bar :: proc(r: rl.Rectangle) {
 	x -= 9
 	rule(x, mid - 11, mid + 11)
 	x -= 36
-	if icon_button({"settings", 0}, {x, mid - 14, 28, 28}, .Settings, "Settings") { app.dialog = .Settings }
+	update := updates_available() != nil
+	if icon_button({"settings", 0}, {x, mid - 14, 28, 28}, .Settings, "Settings. A new version is ready under About" if update else "Settings") { app.dialog = .Settings }
+	if update { rl.DrawCircleV({x + 23, mid - 9}, 3.5, theme.accent) }
 	x -= 40
 	running := audio_wanted()
 	power := theme.warn if app.block.active || app.block.waiting else (theme.good if running else theme.muted)

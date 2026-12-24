@@ -81,7 +81,11 @@ and the tone generator, crossfeed, Mute and Bypass.
 
 <img src="docs/images/settings.png" alt="The settings" width="480">
 
-**About** (Settings > About) shows the version, the licences and a link to this page:
+**About** (Settings > About) shows the version, what is new in each one, the licences and a link to this page.
+EQ updates itself: once a day it asks GitHub for a new version, downloads it in the background and installs it
+the next time EQ starts, or at once with *Update now*. It checks the file against the checksum that GitHub
+gives for it. A dot on the gear shows that a new version is there. Turn off *Update automatically* to have EQ ask
+only when you press *Check now*:
 
 <img src="docs/images/about.png" alt="The About page" width="560">
 
@@ -159,7 +163,8 @@ curve instead, for Auto-EQ, and the target AutoEq used if you have not chosen on
 sound of that headphone: load the measurement of your own, then the other one as target. Take both from the
 same person, because everyone measures a little differently.
 Crinacle's measurements are not published there, only the finished EQs. The same model can be listed several times, measured by
-different people. The list and your choice come from GitHub. EQ uses the internet for nothing else.
+different people. The list and your choice come from GitHub. Apart from
+looking for updates, EQ uses the internet for nothing else.
 
 <img src="docs/images/find-headphones.png" alt="Search results for headphones" width="580">
 
