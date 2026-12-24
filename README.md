@@ -173,6 +173,9 @@ its device, exclusive mode and upsampling, volume, balance, delay, crossfeed, EQ
 steps. An unused one starts as a copy of the present one. If two share a device and a filter,
 switching has no pause, which also makes them two complete setups for the same headphones.
 
+*Switch when a device is plugged in*, in the same menu, changes to an output as soon as its device appears, and back
+to the one before when it is gone. With headphones as A and speakers as B, plugging the headphones in is all it takes.
+
 <img src="docs/images/output-menu.png" alt="The output menu with device names" width="400">
 
 **Listen** plays everything, a mono mix, only the sides (what differs between the channels),
@@ -349,6 +352,13 @@ in it is lost.
 
 The preset menu lists the presets in one folder. *Preset folder* changes it; a folder in
 OneDrive or Dropbox shares your presets between computers.
+
+**Back up everything**, in the preset menu, puts your settings, outputs, EQ, hot keys and presets into one zip file, with
+copies of the measurements, targets and convolution filters in use. *Restore a backup* brings them back, also on another computer. Your presets there
+stay: one with the same name but other content is added beside it. Before restoring, EQ backs up what you have now, in
+`%APPDATA%\OdinEQ\backups`. Paired phones and the plugins themselves are not part of a backup.
+
+<img src="docs/images/restore.png" alt="Asking before a backup is restored" width="450">
 
 Measurements and targets are CSV or text files with frequency and level columns, shown
 as they are: compare a raw measurement with a raw target, not a compensated one.

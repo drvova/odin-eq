@@ -60,7 +60,7 @@ top_bar :: proc(r: rl.Rectangle) {
 	x += 12
 	thumbnail := rl.Rectangle{x, mid - 9, 46, 18}
 	x += 50
-	@(static, rodata) preset_actions := []string{"Open preset…", "Save preset", "Save preset as…", "Copy as text", "Paste text", "Save as WAV…", "Start over", "Preset folder…", "Presets by app…", "Find headphones…"}
+	@(static, rodata) preset_actions := []string{"Open preset…", "Save preset", "Save preset as…", "Copy as text", "Paste text", "Save as WAV…", "Start over", "Preset folder…", "Presets by app…", "Find headphones…", "Back up everything…", "Restore a backup…"}
 	preset_items := make([dynamic]string, context.temp_allocator)
 	append(&preset_items, ..preset_actions)
 	append(&preset_items, ..app.library[:])
@@ -82,6 +82,8 @@ top_bar :: proc(r: rl.Rectangle) {
 	case 7: choose_preset_folder()
 	case 8: open_app_presets()
 	case 9: open_headphones()
+	case 10: back_up()
+	case 11: open_restore()
 	case:    library_open(app.library[choice - len(preset_actions)])
 	}
 	x += field + 4
@@ -948,12 +950,18 @@ listen_row :: proc(area: rl.Rectangle) {
 output_menu :: proc(r: rl.Rectangle) {
 	id := Id{"output-menu", 0}
 	explain(r, "Three setups to switch between, such as headphones and speakers. Each remembers its device, volume and EQ (F2, F3, F4)")
-	choice, _, hot := menu(id, r, output_labels(), selected = app.slot)
+	items := make([dynamic]string, context.temp_allocator)
+	append(&items, ..output_labels())
+	append(&items, "Stop switching by itself" if app.follow_devices else "Switch when a device is plugged in")
+	choice, _, hot := menu(id, r, items[:], selected = app.slot, divider = OUTPUTS)
 	sunken(r, 7, warmth(id, hot))
 	icon({r.x + 15, r.y + r.height / 2}, .Speaker, theme.muted)
 	text({r.x + 29, r.y, r.width - 50, r.height}, fmt.tprintf("Output %s", OUTPUT_NAMES[app.slot]))
 	icon({r.x + r.width - 13, r.y + r.height / 2}, .Chevron_Down, theme.muted, 14)
-	if choice >= 0 { switch_output(choice) }
+	if choice == OUTPUTS {
+		app.follow_devices = !app.follow_devices
+		if app.follow_devices { note("EQ switches to an output when its device is plugged in, and back when it is unplugged.") } else { note("EQ stays on the output you choose.") }
+	} else if choice >= 0 { switch_output(choice) }
 }
 
 // ---- Tone generator ----

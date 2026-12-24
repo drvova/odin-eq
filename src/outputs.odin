@@ -1,6 +1,8 @@
 package main
 
 import "core:fmt"
+import rl "vendor:raylib"
+
 import "audio"
 
 // Three outputs to switch between. Each remembers its device and everything that is set up
@@ -99,4 +101,50 @@ keep_shared :: proc(monitor: audio.Monitor) -> audio.Monitor {
 	m.mute, m.dim, m.dim_db, m.listen, m.headroom = now.mute, now.dim, now.dim_db, now.listen, now.headroom
 	m.night, m.night_lufs = now.night, now.night_lufs
 	return m
+}
+
+// ---- Following the devices ----
+
+@(private="file") following: struct {
+	next_check: f64,
+	there:      [OUTPUTS]bool, // the device was connected at the last check
+	known:      bool, // `there` is filled in
+	gone:       int, // checks in a row without the device in use
+	back:       int, // the output that was in use before EQ switched by itself
+}
+
+// Switches to an output when its device appears, and away from one whose device is gone.
+follow_devices_update :: proc() {
+	INTERVAL :: 2.0 // seconds
+	if !app.follow_devices { following = {}; return }
+	if rl.GetTime() < following.next_check || app.dialog == .Blind || app.dialog == .Balance { return }
+	following.next_check = rl.GetTime() + INTERVAL
+	audio.engine_refresh_devices(app.engine)
+	devices: [OUTPUTS]string
+	there: [OUTPUTS]bool
+	for &device, i in devices {
+		state, _ := output_state(i)
+		if !state.used { continue }
+		device = state.output
+		_, there[i] = audio.engine_find_device(app.engine, device)
+	}
+	before := following.there if following.known else there
+	following.there, following.known = there, true
+	following.gone = 0 if there[app.slot] else following.gone + 1
+	from := app.slot
+	to := output_to_follow(devices, before, there, from, following.back, following.gone)
+	if to == from { return }
+	following.back, following.gone = from, 0
+	switch_output(to)
+}
+
+// The output to use now. `gone` counts the checks since the device of `current` was last there: one
+// alone means little, because a device that changes its sample rate also vanishes for a moment.
+@(private="file")
+output_to_follow :: proc(devices: [OUTPUTS]string, before, there: [OUTPUTS]bool, current, back, gone: int) -> int {
+	for now, i in there { if now && !before[i] && devices[i] != devices[current] { return i } }
+	if gone < 2 { return current }
+	if there[back] { return back }
+	for now, i in there { if now { return i } }
+	return current
 }

@@ -12,7 +12,7 @@ import "audio"
 import "dsp"
 import "remote"
 
-Dialog :: enum { None, Auto_EQ, Crossfeed, Engine, Settings, Stereo_Import, Setup, Shortcuts, Replace_WAV, Mixer, Hot_Keys, Phone, Plugins, App_Presets, Blind, Headphones, Balance, About }
+Dialog :: enum { None, Auto_EQ, Crossfeed, Engine, Settings, Stereo_Import, Setup, Shortcuts, Replace_WAV, Mixer, Hot_Keys, Phone, Plugins, App_Presets, Blind, Headphones, Balance, About, Restore }
 
 // A convolution filter, loaded from a file or made by Auto-EQ.
 Filter :: struct {
@@ -88,6 +88,8 @@ App :: struct {
 	flyout_wants:    Flyout_Wish, // carried out once drawing is over
 	close_quits:     bool, // else closing the window leaves EQ in the background
 	background_told: bool, // that it does so
+	follow_devices:  bool, // switch between the outputs as their devices come and go
+	restart:         bool, // start EQ again once it has ended
 	update_by_hand:  bool, // else new versions install by themselves; see updates.odin
 	compare:         Comparison,
 	tone:            audio.Tone,
@@ -178,9 +180,11 @@ main :: proc() {
 	minimized := slice.contains(os.args, MINIMIZED_FLAG)
 	if INSTALLER || removing { wizard_run(removing, slice.contains(os.args, UPDATE_FLAG) && !removing, minimized); return }
 	run_app(minimized)
+	if app.restart { start_again() }
 }
 
 run_app :: proc(minimized: bool) {
+	if slice.contains(os.args, RESTART_FLAG) { wait_for_restart() }
 	if show_running_instance() { return }
 	if updates_install_waiting(minimized) { return }
 	rl.SetTraceLogLevel(.WARNING)
@@ -213,7 +217,9 @@ run_app :: proc(minimized: bool) {
 	defer audio.engine_destroy(app.engine)
 	defer plugins_destroy()
 
+	restore_problem := restore_staged()
 	resume, last_version, first_start := session_load()
+	if restore_problem != "" { warn("%s", restore_problem) }
 	defer delete(last_version)
 	set_theme(app.light)
 	query_capabilities()
@@ -250,6 +256,7 @@ run_app :: proc(minimized: bool) {
 		follow_update()
 		sleep_update()
 		record_update()
+		follow_devices_update()
 		headphones_update()
 		updates_update()
 		focused := rl.IsWindowFocused()

@@ -1456,6 +1456,7 @@ draw_dialog :: proc(w, h: f32) {
 	case .Headphones:     draw_headphones_dialog(w, h)
 	case .Balance:        draw_balance_dialog(w, h)
 	case .About:          draw_about_dialog(w, h)
+	case .Restore:        draw_restore_dialog(w, h)
 	}
 }
 

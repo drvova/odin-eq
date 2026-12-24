@@ -422,7 +422,6 @@ restore_curves :: proc(session: ^Session) -> (ok: bool) {
 	return
 }
 
-@(private="file")
 Output_Session :: struct {
 	used:           bool,
 	output:         string,
@@ -447,7 +446,6 @@ Saved_Hot_Key :: struct { action: string, key, modifiers: u32 }
 @(private="file")
 Saved_Midi :: struct { action: string, using _: remote.Midi_Control }
 
-@(private="file")
 Session :: struct {
 	using _:        Output_Session, // the one in use, also in files from before there were several
 	slot:           int,
@@ -465,6 +463,7 @@ Session :: struct {
 	close_quits:    bool,
 	background_told: bool,
 	update_by_hand: bool,
+	follow_devices: bool,
 	version:        string, // of the EQ that saved this; "" up to 1.2.2
 	channel:        int,
 	export_without_headroom: bool,
@@ -493,7 +492,6 @@ session_path :: proc(name: string) -> (path: string, ok: bool) {
 }
 
 // Filters made by Auto-EQ, by output.
-@(private="file")
 PRECISE_FILES := [OUTPUTS]string{"precise.wav", "precise-b.wav", "precise-c.wav"}
 
 // What is on disk already, so that autosaving only writes changes.
@@ -622,6 +620,7 @@ session_save :: proc(only_changes := false) {
 		close_quits = app.close_quits,
 		background_told = app.background_told,
 		update_by_hand = app.update_by_hand,
+		follow_devices = app.follow_devices,
 		version     = updates.version,
 		channel     = int(app.channel),
 		export_without_headroom = app.export_without_headroom,
@@ -715,7 +714,7 @@ session_load :: proc() -> (resume: bool, version: string, first: bool) {
 	if session.osc.port >= 1024 && session.osc.port <= 65535 && session.osc.access >= .Off && session.osc.access <= .Network { app.osc = session.osc }
 	app.light = session.light
 	app.close_quits, app.background_told = session.close_quits, session.background_told
-	app.update_by_hand = session.update_by_hand
+	app.update_by_hand, app.follow_devices = session.update_by_hand, session.follow_devices
 	if session.channel >= 0 && session.channel < len(dsp.Channel) { app.channel = dsp.Channel(session.channel) }
 	app.export_without_headroom = session.export_without_headroom
 	app.spectrum, app.route = session.spectrum, session.route
